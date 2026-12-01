@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	autoEnabledStore,
 	guardsTilesPerStaffStore,
-	pathTilesCountStore,
+	scanInProgressStore,
 	statusTextStore,
 } from "../src/store";
 import { initAuto, resetAutoForTests, setAutoEnabled } from "../src/auto";
+import { invalidateGrassSurfaceStyleCache, scanFootpathNetwork } from "../src/scan";
 import {
 	resetGameContext,
 	resetGameMap,
@@ -16,7 +17,6 @@ import {
 	setGameObjects,
 } from "../src/game";
 import { fakeMap } from "./fake-map";
-import { invalidateGrassSurfaceStyleCache } from "../src/scan";
 import { resetAutoAreas } from "../src/staff-auto";
 
 let ctx: FakeContext = new FakeContext();
@@ -86,14 +86,14 @@ describe("initAuto", () => {
 		autoEnabledStore.set(true);
 		initAuto();
 		expect(ctx.actionSubscriptions).toBe(1);
-		expect(ctx.mapSubscriptions).toBe(1);
+		expect(ctx.subscriptions).toBe(1);
 	});
 
-	it("subscribes only to map changes when auto is off", () => {
+	it("does not subscribe when auto is off", () => {
 		autoEnabledStore.set(false);
 		initAuto();
 		expect(ctx.actionSubscriptions).toBe(0);
-		expect(ctx.mapSubscriptions).toBe(1);
+		expect(ctx.subscriptions).toBe(0);
 	});
 
 	it("is a no-op when called again while already subscribed", () => {
@@ -101,27 +101,32 @@ describe("initAuto", () => {
 		initAuto();
 		initAuto();
 		expect(ctx.actionSubscriptions).toBe(1);
-		expect(ctx.mapSubscriptions).toBe(1);
-	});
-
-	it("resets old park state and reconciles with new park settings on map.changed", () => {
-		autoEnabledStore.set(false);
-		initAuto();
-		pathTilesCountStore.set(123);
-		ctx.settings.set("staffManager.autoEnabled.v1", true);
-		ctx.settings.set("staffManager.settings.v2.guardDensity", 37);
-
-		ctx.mapChangedCallback?.();
-		expect(pathTilesCountStore.get()).toBe(0);
-		expect(guardsTilesPerStaffStore.get()).toBe(37);
-		expect(autoEnabledStore.get()).toBe(true);
-		expect(ctx.actionSubscriptions).toBe(1);
-		expect(ctx.mapSubscriptions).toBe(1);
-		expect(ctx.pendingTimers).toBeGreaterThan(0);
+		expect(ctx.subscriptions).toBe(1);
 	});
 });
 
 describe("automatic tile collection", () => {
+	it("does not wedge reconciliation when a newer scan supersedes it", () => {
+		const tiles: Parameters<typeof fakeMap>[1] = {};
+		for (let x = 1; x <= 140; x++) {
+			tiles[`${x},1`] = {
+				surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+				footpaths: [{ baseZ: 16 }],
+			};
+		}
+		setGameMap(fakeMap({ x: 160, y: 4 }, tiles));
+		setAutoEnabled(true);
+		fireAction("footpathremove", PATH_TILE_WORLD);
+		ctx.runPendingTimers();
+		expect(scanInProgressStore.get()).toBe(true);
+
+		scanFootpathNetwork();
+		fireAction("footpathplace", { x: 5 * 32, y: 1 * 32 });
+		ctx.runAllTimers();
+		expect(ctx.pendingTimers).toBe(0);
+		expect(ctx.actionsOfType("staffhire").length).toBeGreaterThan(0);
+	});
+
 	it("debounces a placed path tile before processing it", () => {
 		setAutoEnabled(true);
 		fireAction("footpathplace", PATH_TILE_WORLD);

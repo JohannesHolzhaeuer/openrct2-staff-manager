@@ -986,5 +986,7 @@ export const openWindow = function openWindow(): void {
 	hydrateStaffSettings();
 	staffManagerWindowTemplate().open();
 	refreshHiredAndAssignedStaffCounts();
-	scanFootpathNetwork();
+	if (!scanInProgressStore.get()) {
+		scanFootpathNetwork();
+	}
 };

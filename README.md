@@ -94,7 +94,7 @@ Entertainers have their own controls instead of the generic density spinner:
 - **Adjust and assign** builds every type's patrol areas from the most recently
   scanned tiles, preserves suitable existing placements, and only moves staff
   who need to enter a newly assigned area.
-- A **segmented progress bar** with a status line below it reports the current
+- A **continuous progress bar** with a status line below it reports the current
   stage, e.g. _Adjusting staff count..._, _Assigning guards..._, _Done_.
 - A toggle at the bottom shows **Automatic assignment is ON/OFF** next to a
   red/green indicator.
@@ -256,9 +256,9 @@ off is always possible and cancels queued work.
 
 - **Incremental first.** Growth processes only affected tiles; reconciliation is debounced and
   chunked across ticks. Path nodes, garden columns and staff actions each have per-tick limits.
-- **Clean park-load lifecycle.** Persisted settings load before auto subscriptions. On `map.changed`,
-  cached areas, scans, subscriptions, and teleport state are reset before the new park is scanned or
-  reconciled, so old staff references and delayed callbacks cannot leak across parks.
+- **Clean park-load lifecycle.** Persisted settings load before auto subscriptions. This is a
+  `local` plugin, so OpenRCT2 reloads it per park, creating fresh caches, staff references and timers.
+  Superseded scans also report cancellation so they cannot stall a running reconciliation.
 - **Mechanic dispatch:** the API does not expose a reliable servicing flag, so “busy” is inferred
   from the mechanic not standing on a footpath tile. Busy mechanics keep updated areas without
   being teleported.

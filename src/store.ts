@@ -12,6 +12,7 @@ import {
 	DEFAULT_MECHANICS_ENABLED,
 } from "./config";
 import { type Store, compute, store as flexStore } from "openrct2-flexui";
+import { gameContext } from "./game";
 
 // --- Raw scan-result stores -------------------------------------------------
 // Raw tile/entity counts produced by the scan functions. Needed staff counts
@@ -97,12 +98,17 @@ export const progressStore = flexStore<number>(0);
 // player can't start auto mode before they've done an initial manual pass.
 export const hasRanAdjustAndAssignStore = flexStore<boolean>(false);
 
-// Whether automatic adjust+assign is enabled. Persisted in context.sharedStorage
-// (key "staffManager.autoEnabled") via the auto.ts module, so it survives across
-// game/plugin launches. Loaded at startup from the saved value.
+export const AUTO_STORAGE_KEY = "staffManager.autoEnabled.v1";
+
+// Whether automatic adjust+assign is enabled, persisted per park through the
+// game context adapter. Loaded at startup from the saved value.
 const initialAutoEnabled = function initialAutoEnabled(): boolean {
 	if ("undefined" !== typeof context) {
-		return context.sharedStorage.get("staffManager.autoEnabled.v1", DEFAULT_AUTO_ENABLED);
+		try {
+			return gameContext().getSetting(AUTO_STORAGE_KEY, DEFAULT_AUTO_ENABLED);
+		} catch {
+			return DEFAULT_AUTO_ENABLED;
+		}
 	}
 	return DEFAULT_AUTO_ENABLED;
 };

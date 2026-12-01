@@ -10,6 +10,7 @@ import {
 	adjustAndAssignAutoMechanics,
 	createAreaDecisionIndex,
 	decideAreaAction,
+	findNearestGardenTileInOrderedTiles,
 	findNearestPathInOrderedTiles,
 	getHandymenByPurpose,
 	getStaffByType,
@@ -31,6 +32,7 @@ import {
 	pathLevelsConnect,
 	pathNodeKey,
 	surfaceBaseZAt,
+	surfaceFenceBlocksWalking,
 	surfaceTilesConnect,
 } from "./scan";
 import {
@@ -114,7 +116,8 @@ const AUTO_GROUP_GARDENING: AutoGroup = {
 	purpose: "gardening",
 	getLevels: (tx, ty) => [surfaceBaseZAt(tx, ty)],
 	connect: (areaNode, newNode) =>
-		surfaceTilesConnect({ x: areaNode.x, y: areaNode.y }, { x: newNode.x, y: newNode.y }),
+		surfaceTilesConnect({ x: areaNode.x, y: areaNode.y }, { x: newNode.x, y: newNode.y }) &&
+		!surfaceFenceBlocksWalking(areaNode, newNode),
 };
 const AUTO_GROUP_GUARD: AutoGroup = {
 	staffType: "security",
@@ -525,14 +528,11 @@ const assignHiredMember = function assignHiredMember(job: PendingAutoHire, membe
 	}
 	area.member = member;
 	updatePatrolArea(member, area.coords);
+	const isGardenJob = "handyman" === group.staffType && group.orders === HANDYMAN_ORDERS_GARDENING;
 	let teleportX = tx;
 	let teleportY = ty;
 	let teleportZ = teleportZForGroup(group, node);
-	if (
-		"handyman" === group.staffType &&
-		group.orders === HANDYMAN_ORDERS_GARDENING &&
-		isQueueTile(tx, ty)
-	) {
+	if (isGardenJob && isQueueTile(tx, ty)) {
 		const workTile = area.coords.find(function isNonQueueWorkTile(c) {
 			const wx = Math.floor(c.x / 32);
 			const wy = Math.floor(c.y / 32);
@@ -544,31 +544,32 @@ const assignHiredMember = function assignHiredMember(job: PendingAutoHire, membe
 			teleportZ = surfaceBaseZAt(teleportX, teleportY);
 		}
 	}
-	// The trigger tile may contain scenery, so find the nearest safe tile from
-	// the same logical area before falling back to the park-wide path list.
-	if (!isPeepPlaceableTile(teleportX, teleportY)) {
-		const fallback = findNearestPathInOrderedTiles(
-			area.coords.map(function toPathTileInfo(c): PathTileInfo {
-				return {
-					x: Math.floor(c.x / 32),
-					y: Math.floor(c.y / 32),
-					baseHeight: 0,
-					baseZ: 0,
-					isQueue: false,
-					neighbourKeys: [],
-				};
-			}),
-			teleportX,
-			teleportY,
-		);
-		if (fallback) {
-			teleportX = fallback.x;
-			teleportY = fallback.y;
-			teleportZ =
-				"handyman" === group.staffType && group.orders === HANDYMAN_ORDERS_GARDENING
-					? surfaceBaseZAt(teleportX, teleportY)
-					: (areaLevelAt(area, teleportX, teleportY) ?? footpathBaseZAt(teleportX, teleportY));
+	// The trigger tile may contain scenery (or be an invalid gardening queue),
+	// so find a safe tile in this purpose's area before any broader fallback.
+	const gardenTargetInvalid = isGardenJob && isQueueTile(teleportX, teleportY);
+	if (gardenTargetInvalid || !isPeepPlaceableTile(teleportX, teleportY)) {
+		const tiles = area.coords.map(function toPathTileInfo(c): PathTileInfo {
+			return {
+				x: Math.floor(c.x / 32),
+				y: Math.floor(c.y / 32),
+				baseHeight: 0,
+				baseZ: 0,
+				isQueue: false,
+				neighbourKeys: [],
+			};
+		});
+		const fallback = isGardenJob
+			? findNearestGardenTileInOrderedTiles(tiles, teleportX, teleportY)
+			: findNearestPathInOrderedTiles(tiles, teleportX, teleportY);
+		if (!fallback) {
+			refreshHiredAndAssignedStaffCounts();
+			return;
 		}
+		teleportX = fallback.x;
+		teleportY = fallback.y;
+		teleportZ = isGardenJob
+			? surfaceBaseZAt(teleportX, teleportY)
+			: (areaLevelAt(area, teleportX, teleportY) ?? footpathBaseZAt(teleportX, teleportY));
 	}
 	teleportStaffToTile(member, { x: teleportX, y: teleportY, z: teleportZ });
 };

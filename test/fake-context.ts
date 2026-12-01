@@ -14,12 +14,10 @@ export class FakeContext implements GameContext {
 	readonly settings = new Map<string, unknown>();
 	subscriptions = 0;
 	actionSubscriptions = 0;
-	mapSubscriptions = 0;
 	disposals = 0;
 	// The most recently subscribed action.execute callback, so tests can
 	// simulate a game action firing without a real event bus.
 	actionExecuteCallback: ((event: GameActionEventArgs) => void) | undefined = undefined;
-	mapChangedCallback: (() => void) | undefined = undefined;
 
 	// Pending timer callbacks keyed by handle, in scheduling order.
 	private timers = new Map<number, () => void>();
@@ -71,18 +69,10 @@ export class FakeContext implements GameContext {
 		}
 	}
 
-	subscribe(
-		_hook: "action.execute" | "map.changed",
-		callback: ((event: GameActionEventArgs) => void) | (() => void),
-	): IDisposable {
+	subscribe(_hook: "action.execute", callback: (event: GameActionEventArgs) => void): IDisposable {
 		this.subscriptions++;
-		if ("action.execute" === _hook) {
-			this.actionSubscriptions++;
-			this.actionExecuteCallback = callback as (event: GameActionEventArgs) => void;
-		} else {
-			this.mapSubscriptions++;
-			this.mapChangedCallback = callback as () => void;
-		}
+		this.actionSubscriptions++;
+		this.actionExecuteCallback = callback;
 		return {
 			dispose: (): void => {
 				this.disposals++;

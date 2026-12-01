@@ -1,11 +1,5 @@
 import {
-	BATCH_TICK_DELAY,
-	adjustStaffCounts,
-	assignStaff,
-	isPluginStaffActionInFlight,
-	resetTeleports,
-} from "./staff";
-import {
+	AUTO_STORAGE_KEY,
 	autoEnabledStore,
 	entertainersEnabledStore,
 	entertainersIncludeQueueStore,
@@ -20,25 +14,22 @@ import {
 	statusTextStore,
 } from "./store";
 import {
+	BATCH_TICK_DELAY,
+	adjustStaffCounts,
+	assignStaff,
+	isPluginStaffActionInFlight,
+	resetTeleports,
+} from "./staff";
+import {
 	handleBoughtLandTile,
 	handlePlacedPathTile,
 	isAutoHireInFlight,
 	resetAutoAreas,
 } from "./staff-auto";
-import {
-	hasNonGhostFootpathElements,
-	isQueueTile,
-	resetScanResults,
-	scanFootpathNetwork,
-	worldToTile,
-} from "./scan";
-import { DEFAULT_AUTO_ENABLED } from "./config";
+import { hasNonGhostFootpathElements, isQueueTile, scanFootpathNetwork, worldToTile } from "./scan";
 import { gameContext } from "./game";
-import { reloadStaffSettings } from "./settings";
 import { t } from "./i18n";
 
-// The storage key backing the persisted auto flag.
-const AUTO_STORAGE_KEY = "staffManager.autoEnabled.v1";
 const DEBOUNCE_MS = 250;
 const TILES_PER_TICK = 16;
 
@@ -74,7 +65,6 @@ const RECONCILE_ACTIONS = new Set<string>([
 ]);
 
 let actionSubscription: IDisposable | undefined = undefined;
-let mapChangeSubscription: IDisposable | undefined = undefined;
 let settingsSubscribed = false;
 let settingsUnsubscribes: (() => void)[] = [];
 let pendingTimer: number | undefined = undefined;
@@ -134,8 +124,12 @@ const runReconciliation = function runReconciliation(workGeneration: number): vo
 	pendingTiles = [];
 	resetAutoAreas();
 	statusTextStore.set(t("status.reconciling"));
-	scanFootpathNetwork(function onScanComplete() {
+	scanFootpathNetwork(function onScanComplete(cancelled) {
 		if (workGeneration !== generation) {
+			return;
+		}
+		if (cancelled) {
+			finishWork(workGeneration);
 			return;
 		}
 		adjustStaffCounts(function onStaffAdjusted() {
@@ -214,7 +208,11 @@ const schedule = function schedule(): void {
 
 export const setAutoEnabled = function setAutoEnabled(enabled: boolean): void {
 	autoEnabledStore.set(enabled);
-	gameContext().setSetting(AUTO_STORAGE_KEY, enabled);
+	try {
+		gameContext().setSetting(AUTO_STORAGE_KEY, enabled);
+	} catch {
+		// Storage is best-effort; toggling auto must not abort the queue lifecycle.
+	}
 	generation++;
 	pendingTimer = clearTimer(pendingTimer);
 	workTimer = clearTimer(workTimer);
@@ -223,6 +221,9 @@ export const setAutoEnabled = function setAutoEnabled(enabled: boolean): void {
 	needsReconcile = false;
 	isWorking = false;
 	resetAutoAreas();
+	if (!enabled) {
+		resetTeleports();
+	}
 	if (actionSubscription) {
 		actionSubscription.dispose();
 		actionSubscription = undefined;
@@ -360,8 +361,6 @@ const subscribeToSettings = function subscribeToSettings(): void {
 
 // Test seam only: dispose subscriptions tied to a fake context before replacing it.
 export const resetAutoForTests = function resetAutoForTests(): void {
-	mapChangeSubscription?.dispose();
-	mapChangeSubscription = undefined;
 	settingsSubscribed = false;
 	for (const unsubscribe of settingsUnsubscribes) {
 		unsubscribe();
@@ -369,30 +368,7 @@ export const resetAutoForTests = function resetAutoForTests(): void {
 	settingsUnsubscribes = [];
 };
 
-const onMapChanged = function onMapChanged(): void {
-	generation++;
-	pendingTimer = clearTimer(pendingTimer);
-	workTimer = clearTimer(workTimer);
-	pendingTiles = [];
-	needsReconcile = false;
-	ghostPreviewTiles.clear();
-	isWorking = false;
-	resetAutoAreas();
-	resetTeleports();
-	resetScanResults();
-	reloadStaffSettings();
-	setAutoEnabled(gameContext().getSetting(AUTO_STORAGE_KEY, DEFAULT_AUTO_ENABLED));
-	if (autoEnabledStore.get()) {
-		requestReconciliation();
-	} else {
-		scanFootpathNetwork();
-	}
-};
-
 export const initAuto = function initAuto(): void {
-	if (mapChangeSubscription === undefined) {
-		mapChangeSubscription = gameContext().subscribe("map.changed", onMapChanged);
-	}
 	subscribeToSettings();
 	if (autoEnabledStore.get() && undefined === actionSubscription) {
 		actionSubscription = gameContext().subscribe("action.execute", onAction);

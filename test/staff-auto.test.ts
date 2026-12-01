@@ -294,23 +294,25 @@ describe("handleBoughtLandTile", () => {
 						surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
 						footpaths: [{ baseZ: 16 }],
 					},
+					"2,4": {
+						surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true },
+					},
 				},
 				{ staff: staff as unknown as Staff[] },
 			),
 		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
 		handleBoughtLandTile(2, 2);
 		ctx.runAllTimers();
-		// A gardener is hired; even though the placement fallback cannot find a
-		// non-obstructed tile within the single-tile area, a pickup+place at the
-		// garden tile's surface height is still issued (proving the
-		// obstructed-tile fallback path ran rather than skipping the teleport).
+		// The obstructed garden tile is skipped for the nearest plain path connector.
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
 		const drop = ctx.actionsOfType("peeppickup").filter((a) => 2 === a.args.type);
 		expect(drop.length).toBeGreaterThan(0);
 		const lastDrop = drop[drop.length - 1];
 		expect([lastDrop.args.x, lastDrop.args.y, lastDrop.args.z]).toEqual([
 			2 * 32 + 16,
-			2 * 32 + 16,
+			3 * 32 + 16,
 			0,
 		]);
 	});
@@ -348,6 +350,63 @@ describe("handleBoughtLandTile", () => {
 			2 * 32 + 16,
 			10,
 		]);
+	});
+});
+
+describe("automatic gardening constraints", () => {
+	it("does not merge newly bought garden land across a park fence", () => {
+		handymenEnabledStore.set(true);
+		const staff = [
+			fakeStaffWithPatrol(1, "handyman", HANDYMAN_ORDERS_GARDENING, [{ x: 64, y: 64 }]),
+		];
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"2,2": {
+						surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true, parkFences: 0x1 },
+					},
+					"2,3": {
+						surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true, parkFences: 0x4 },
+					},
+				},
+				{ staff: staff },
+			),
+		);
+		handleBoughtLandTile(2, 3);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+	});
+
+	it("never uses a queue-only fallback for a gardening teleport", () => {
+		handymenEnabledStore.set(true);
+		const staff: Staff[] = [];
+		ctx.onStaffHire = function onStaffHire(args) {
+			const id = 700 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "handyman", (args.staffOrders as number) ?? 0));
+			return id;
+		};
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"2,2": {
+						surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true },
+						others: ["small_scenery"],
+					},
+					"2,3": {
+						surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16, isQueue: true }],
+					},
+				},
+				{ staff: staff },
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		handleBoughtLandTile(2, 2);
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+		expect(ctx.actionsOfType("peeppickup")).toHaveLength(0);
 	});
 });
 

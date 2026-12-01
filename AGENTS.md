@@ -134,9 +134,11 @@ Requires Node.js and npm on PATH. In Visual Studio, building the `.esproj`/`.sln
   not levels. Every component counted by Needed must receive areas for cleanup, guards and
   entertainers (not only gardens) whenever the roster matches Needed; avoid global chunk-index drops.
   An at-cap adjacent area must not hide another connected under-cap area.
-- `map.changed` resets auto areas/mechanic state, scans, settings hydration and teleport tokens, then
-  reloads storage and reconciles or rescans. `resetAutoForTests` and `resetStaffSettingsForTests` also
-  dispose old subscriptions; do not replace fake contexts while retaining their callbacks.
+- This is a `local` plugin: do **not** subscribe to `map.changed` (that hook is intransient-only).
+  Local plugins reload per park, so `main.ts` hydration/initial ordering creates fresh state. Every
+  superseded scan must call its completion callback with `cancelled = true` so auto reconciliation
+  cannot wedge. `resetAutoForTests` and `resetStaffSettingsForTests` dispose old subscriptions;
+  `FakeContext` accepts only valid local hooks and must not hide an engine hook-type error.
 - Plugin metadata (name, version, author) is set in the `registerPlugin(...)` call at the bottom
   of `src/main.ts`. The `version` is build-injected, not hardcoded: `bundle.ts` reads it from
   `package.json` and `define`s it in as the `STAFF_MANAGER_VERSION` global (declared in

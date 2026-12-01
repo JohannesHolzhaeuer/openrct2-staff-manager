@@ -1006,6 +1006,24 @@ export const findNearestPathInOrderedTiles = function findNearestPathInOrderedTi
 	return nearestPlaceableTile(tiles, x, y) ?? findNearestPathTile(x, y);
 };
 
+export const findNearestGardenTileInOrderedTiles = function findNearestGardenTileInOrderedTiles(
+	tiles: PathTileInfo[],
+	x: number,
+	y: number,
+): PathTileInfo | undefined {
+	return (
+		nearestPlaceableTile(tiles, x, y) ??
+		nearestPlaceableTile(lastGardenAreas.flat(), x, y) ??
+		nearestPlaceableTile(
+			lastAllPathTiles.filter(function nonQueuePath(tile) {
+				return !tile.isQueue;
+			}),
+			x,
+			y,
+		)
+	);
+};
+
 const nearestTileNode = function nearestTileNode(
 	member: Staff,
 	tiles: PathTileInfo[],
@@ -1502,11 +1520,15 @@ const assignGardeningAreas = function assignGardeningAreas(
 			if (isStandingInChunk(task.member, task.chunk)) {
 				return;
 			}
-			// Resolved per batch rather than up-front, so the tile placeability
-			// queries are spread across ticks (see assignConsecutiveAreas).
-			const teleportTarget =
-				findNearestPathInOrderedTiles(task.chunk, task.chunk[0].x, task.chunk[0].y) ??
-				task.chunk[0];
+			// Gardening fallbacks never use queue tiles or unrelated non-garden paths.
+			const teleportTarget = findNearestGardenTileInOrderedTiles(
+				task.chunk,
+				task.chunk[0].x,
+				task.chunk[0].y,
+			);
+			if (!teleportTarget) {
+				return;
+			}
 			teleportStaffToTile(task.member, {
 				x: teleportTarget.x,
 				y: teleportTarget.y,

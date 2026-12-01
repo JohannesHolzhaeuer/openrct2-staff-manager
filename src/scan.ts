@@ -390,10 +390,8 @@ export const surfacesConnect = function surfacesConnect(
 // [north(0,-1), east(1,0), south(0,1), west(-1,0)] -> [0x4, 0x2, 0x1, 0x8].
 const FENCE_BIT_BY_DIRECTION = [0x4, 0x2, 0x1, 0x8];
 
-// Whether a park fence or a footpath railing blocks a person from stepping between two
-// neighbouring tiles across their shared edge. A park fence on a surface (parkFences),
-// or a path edge/railing (FootpathElement.edges), physically bars walking, so fenced
-// tiles must not be merged into the same patrol area.
+// Whether a park fence on either surface bars walking across their shared edge.
+// Check both surfaces because each carries the fence for its inward direction.
 export const surfaceFenceBlocksWalking = function surfaceFenceBlocksWalking(
 	from: CoordsXY,
 	to: CoordsXY,
@@ -1076,25 +1074,6 @@ export let lastGardenAreas: PathTileInfo[][] = [];
 let componentCacheTiles: PathTileInfo[] | undefined = undefined;
 let componentCache: Map<string, number> | undefined = undefined;
 
-export const resetScanResults = function resetScanResults(): void {
-	cancelScan();
-	lastAllPathTiles = [];
-	lastGardenAreas = [];
-	componentCacheTiles = undefined;
-	componentCache = undefined;
-	invalidateGrassSurfaceStyleCache();
-	pathTilesCountStore.set(0);
-	queueTilesCountStore.set(0);
-	cleanupAreaSizesStore.set([]);
-	plainPathAreaSizesStore.set([]);
-	gardenTilesCountStore.set(0);
-	gardenAreaSizesStore.set([]);
-	rideExitCountStore.set(0);
-	ownedTilesCountStore.set(0);
-	tilesCalculatedStore.set(false);
-	parkEntranceInfoStore.set("");
-};
-
 // The connected-component id of the given path node within the most recent
 // scan's footpath network, or undefined if the node is not part of that
 // network (no scan has run yet, or the tile/level no longer exists). The
@@ -1278,8 +1257,15 @@ const findOwnedPathTiles = function findOwnedPathTiles(): CoordsXY[] {
 
 // Finds all entrances (or all owned path tiles as a no-entrance fallback), walks
 // every resulting network, and scans the owned tiles for gardening work.
-export const scanFootpathNetwork = function scanFootpathNetwork(onComplete?: () => void): void {
+export const scanFootpathNetwork = function scanFootpathNetwork(
+	onComplete?: (cancelled: boolean) => void,
+): void {
 	const scanGeneration = ++activeScanGeneration;
+	const completeCancelled = function completeCancelled(): void {
+		if (onComplete) {
+			onComplete(true);
+		}
+	};
 	scanInProgressStore.set(true);
 	tilesCalculatedStore.set(false);
 	invalidateGrassSurfaceStyleCache();
@@ -1294,6 +1280,7 @@ export const scanFootpathNetwork = function scanFootpathNetwork(onComplete?: () 
 
 	const stepGardening = function stepGardening(): void {
 		if (scanGeneration !== activeScanGeneration) {
+			completeCancelled();
 			return;
 		}
 		const end = Math.min(mapSize.x, x + COLUMNS_PER_TICK);
@@ -1310,12 +1297,13 @@ export const scanFootpathNetwork = function scanFootpathNetwork(onComplete?: () 
 			parkEntranceInfoStore.set(t("parkEntrance.notFound"));
 		}
 		if (onComplete) {
-			onComplete();
+			onComplete(false);
 		}
 	};
 
 	const stepPaths = function stepPaths(): void {
 		if (scanGeneration !== activeScanGeneration) {
+			completeCancelled();
 			return;
 		}
 		if (result.step(PATH_NODES_PER_TICK)) {
