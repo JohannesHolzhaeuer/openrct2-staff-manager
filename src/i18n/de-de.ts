@@ -16,6 +16,12 @@ export const deDE: Translations = {
 		"Zusammenfassung der letzten Kartenabtastung: Wegfliesen, Warteschlangenfliesen, Gartenfliesen, Fahrgeschäftsausgänge und Gesamtzahl der Grundstücksfliesen. Aktualisiert durch Personalanzahl anpassen/Zuweisen.",
 
 	"applyMessage.tooltip": "Reserviert für Statusmeldungen nach Personalanzahl anpassen/Zuweisen.",
+	"apply.preview": "Vorschau: {0} einstellen, {1} entlassen, bis zu {2} neu zuweisen.",
+	"confirm.title": "Personalanpassung bestätigen",
+	"confirm.fireWarning":
+		"Diese Anpassung entlässt {0} Personalmitglied(er), einschließlich überschüssigem Personal deaktivierter Verwaltungsgruppen. Erst nach Bestätigung wird Personal verändert.",
+	"confirm.cancel": "Abbrechen",
+	"confirm.adjust": "{0} entlassen und anpassen",
 	"progress.tooltip": "Fortschritt des laufenden Vorgangs Personalanzahl anpassen/Zuweisen.",
 
 	"auto.on": "Automatische Zuweisung ist AN",
@@ -29,20 +35,23 @@ export const deDE: Translations = {
 	"status.assigningMechanics": "Mechaniker werden zugewiesen...",
 	"status.adjusting": "Personalanzahl wird angepasst...",
 	"status.done": "Fertig",
+	"status.scanning": "Der Park wird gescannt...",
+	"status.reconciling": "Personal wird mit dem Park abgeglichen...",
+	"status.autoError": "Automatische Personalzuweisung konnte nicht abgeschlossen werden",
 
 	"button.adjustAndAssign": "Anpassen und zuweisen",
 	"button.adjustAndAssign.tooltip":
-		"Stellt Personal jedes aktivierten Typs ein oder entlässt es, um die berechnete Bedarfsanzahl zu erreichen (Einstellung bei Unterbesetzung, Entlassung der ältesten zuerst bei Überbesetzung) und baut anschließend die Patrouillenbereiche anhand der zuletzt gescannten Fliesen neu auf und teleportiert jedes Personalmitglied an den Anfang seines neuen Bereichs.",
+		"Zeigt zuerst eine Vorschau und verlangt Bestätigung vor Entlassungen. Passt die Personalanzahl an, behält passende Positionen und ändert nur tatsächlich abweichende Patrouillenflächen.",
 
 	"staffGroup.enabled": "Aktiviert",
 	"staffGroup.enabledTooltip":
-		"Ob dieser Personaltyp von Personalanzahl anpassen und Zuweisen verwaltet wird. Deaktivieren schließt ihn vollständig von beiden Aktionen aus.",
+		"Ob dieser Personaltyp verwaltet wird. Deaktivieren setzt Bedarf auf null; die nächste bestätigte Anpassung entlässt dieses Personal.",
 	"staffGroup.handymen.title": "Hausmeister",
 	"staffGroup.guards.title": "Wachen",
 	"staffGroup.mechanics.title": "Mechaniker",
 	"staffGroup.entertainers.title": "Maskottchen",
 	"staffGroup.entertainers.enabledTooltip":
-		"Ob Maskottchen von Personalanzahl anpassen und Zuweisen verwaltet werden. Deaktivieren schließt sie vollständig von beiden Aktionen aus.",
+		"Ob Maskottchen verwaltet werden. Deaktivieren setzt Bedarf auf null; die nächste bestätigte Anpassung entlässt sie.",
 
 	"spinnerLabel.cleanup": "Reinigung",
 	"spinnerLabel.gardening": "Gartenarbeit",

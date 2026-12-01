@@ -15,12 +15,9 @@
     <BaseIntermediateOutputPath>.tmp\obj\</BaseIntermediateOutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <Content Include="src\main.ts" />
-    <Content Include="src\ui.ts" />
-    <Content Include="src\scan.ts" />
-    <Content Include="src\staff.ts" />
-    <Content Include="src\store.ts" />
-    <Content Include="src\config.ts" />
+    <!-- Globbed so newly added modules (src/auto.ts, src/staff-auto.ts,
+         src/paths/**, src/i18n/**) show up without editing this file. -->
+    <Content Include="src\**\*.ts" />
     <Content Include="deploy.ts" />
     <Content Include="tsconfig.json" />
     <Content Include="tsconfig.node.json" />

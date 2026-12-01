@@ -14,6 +14,7 @@ import {
 // execute. Stub the globals (as main.test.ts / ui.test.ts do) so the
 // forwarding is exercised and the seam contract is pinned.
 interface TestGlobal {
+	network?: { mode: string };
 	objectManager?: {
 		getAllObjects(type: "terrain_surface" | "peep_animations"): LoadedObject[];
 		getObject(type: "small_scenery", index: number): SmallSceneryObject;
@@ -83,6 +84,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	delete testGlobal.network;
 	delete testGlobal.objectManager;
 	delete testGlobal.map;
 	delete testGlobal.context;
@@ -167,6 +169,18 @@ describe("real GameContext delegate", () => {
 		});
 		expect(actions).toEqual([["stafffire", { id: 3 }]]);
 		expect(result).toEqual({});
+	});
+
+	it("skips actions on network clients", () => {
+		testGlobal.network = { mode: "client" };
+		const context = stubContext();
+		context.executeAction = vi.fn();
+		let result: unknown = undefined;
+		gameContext().executeAction("stafffire", { id: 3 }, (r) => {
+			result = r;
+		});
+		expect(context.executeAction).not.toHaveBeenCalled();
+		expect((result as GameActionResult).error).toBe(1);
 	});
 
 	it("forwards subscribe to the context global and returns its disposable", () => {

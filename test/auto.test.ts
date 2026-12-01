@@ -1,5 +1,6 @@
 import { FakeContext, fakeObjects } from "./fake-context";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { autoEnabledStore, guardsTilesPerStaffStore, statusTextStore } from "../src/store";
 import { initAuto, setAutoEnabled } from "../src/auto";
 import {
 	resetGameContext,
@@ -9,8 +10,8 @@ import {
 	setGameMap,
 	setGameObjects,
 } from "../src/game";
-import { autoEnabledStore } from "../src/store";
 import { fakeMap } from "./fake-map";
+import { invalidateGrassSurfaceStyleCache } from "../src/scan";
 import { resetAutoAreas } from "../src/staff-auto";
 
 let ctx: FakeContext = new FakeContext();
@@ -111,11 +112,21 @@ describe("automatic tile collection", () => {
 		expect(ctx.pendingTimers).toBe(0);
 	});
 
-	it("ignores footpath removal", () => {
+	it("ignores removal of a previously observed ghost preview", () => {
+		setAutoEnabled(true);
+		fireAction("footpathplace", { x: 5 * 32, y: 6 * 32 });
+		fireAction("footpathremove", { x: 5 * 32, y: 6 * 32 });
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("runs a debounced full reconciliation after footpath removal", () => {
 		setAutoEnabled(true);
 		fireAction("footpathremove", PATH_TILE_WORLD);
 
+		expect(ctx.pendingTimers).toBe(1);
+		ctx.runAllTimers();
 		expect(ctx.pendingTimers).toBe(0);
+		expect(statusTextStore.get()).not.toBe("");
 	});
 
 	it("schedules processing immediately for a land purchase", () => {
@@ -203,15 +214,66 @@ describe("automatic tile collection", () => {
 		expect(ctx.pendingTimers).toBe(0);
 	});
 
-	it("drops an action fired while the queue is already being processed", () => {
+	it("retains an action fired while an earlier batch is being processed", () => {
 		setAutoEnabled(true);
-		// Land buy covers many tiles, forcing processPending to spread the work
-		// across several ticks (more than TILES_PER_TICK).
 		fireAction("landbuyrights", { x1: 0, y1: 0, x2: 32 * 31, y2: 32, setting: 0 });
+		ctx.runPendingTimers();
+		expect(ctx.pendingTimers).toBe(1);
+
+		// This used to be discarded merely because unrelated land work was busy.
+		fireAction("footpathplace", PATH_TILE_WORLD);
 		ctx.runAllTimers();
-		// During the multi-tick sweep the isWorking guard is active; triggering
-		// a fresh action then must not hire again. Instead assert the sweep
-		// completed without throwing and scheduled no stray pending work.
+		expect(ctx.actionsOfType("staffhire").length).toBeGreaterThan(0);
+	});
+
+	it("reconciles when a staffing setting changes while enabled", () => {
+		setAutoEnabled(true);
+		guardsTilesPerStaffStore.set(31);
+		expect(ctx.pendingTimers).toBe(1);
+	});
+
+	it("does not reconcile setting changes while disabled", () => {
+		setAutoEnabled(false);
+		guardsTilesPerStaffStore.set(32);
 		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("reports a tile error and continues with later tiles", () => {
+		setGameObjects(fakeObjects(["grass"]));
+		invalidateGrassSurfaceStyleCache();
+		const failingMap = fakeMap(
+			{ x: 4, y: 4 },
+			{
+				"0,0": { surface: { baseHeight: 0, surfaceStyle: 0, hasOwnership: true } },
+				"1,0": { surface: { baseHeight: 0, surfaceStyle: 0, hasOwnership: true } },
+			},
+		);
+		setGameMap({
+			...failingMap,
+			getTile(x: number, y: number): Tile {
+				if (0 === x && 0 === y) {
+					throw new Error("tile exploded");
+				}
+				return failingMap.getTile(x, y);
+			},
+		});
+		setAutoEnabled(true);
+		fireAction("landbuyrights", { x1: 0, y1: 0, x2: 32, y2: 0, setting: 0 });
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+		expect(statusTextStore.get()).toContain("tile exploded");
+	});
+
+	it("cancels the current batch continuation when auto mode is turned off", () => {
+		setAutoEnabled(true);
+		fireAction("landbuyrights", { x1: 0, y1: 0, x2: 32 * 31, y2: 32, setting: 0 });
+		ctx.runPendingTimers();
+		expect(ctx.pendingTimers).toBe(1);
+
+		setAutoEnabled(false);
+		expect(ctx.pendingTimers).toBe(0);
+		const actionCount = ctx.actions.length;
+		ctx.runAllTimers();
+		expect(ctx.actions).toHaveLength(actionCount);
 	});
 });

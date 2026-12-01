@@ -212,13 +212,28 @@ export const fakeStaff = function fakeStaff(id: number, staffType: StaffType, or
 
 const makeFakePatrolArea = function makeFakePatrolArea(
 	initialTiles: { x: number; y: number }[] = [],
-): { tiles: CoordsXY[]; add: (tiles: CoordsXY[]) => void; clear: () => void } {
+): {
+	tiles: CoordsXY[];
+	add: (tiles: CoordsXY[]) => void;
+	remove: (tiles: CoordsXY[]) => void;
+	clear: () => void;
+} {
 	const tiles: CoordsXY[] = [...initialTiles];
 	return {
 		tiles: tiles,
 		add(newTiles: CoordsXY[]): void {
 			for (const t of newTiles) {
 				tiles.push(t);
+			}
+		},
+		remove(oldTiles: CoordsXY[]): void {
+			const removed = new Set(
+				oldTiles.map((t) => `${Math.floor(t.x / 32)},${Math.floor(t.y / 32)}`),
+			);
+			for (let i = tiles.length - 1; 0 <= i; i--) {
+				if (removed.has(`${Math.floor(tiles[i].x / 32)},${Math.floor(tiles[i].y / 32)}`)) {
+					tiles.splice(i, 1);
+				}
 			}
 		},
 		clear(): void {

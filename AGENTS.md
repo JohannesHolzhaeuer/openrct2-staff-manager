@@ -25,17 +25,24 @@ used by handymen/guards.
 
 - `src/main.ts` — entry point: registers the plugin and the map-toolbar menu item.
 - `src/ui.ts` — the flexui window and its widgets (titles/labels/spinners/toggles/sliders).
-- `src/store.ts` — the reactive stores (raw scan counts, user settings, hired/assigned counts, the
-  derived Needed computations and disabled stores).
+- `src/store.ts` — the reactive stores (raw scan counts, per-component work sizes, user settings,
+  hired/assigned counts, derived Needed computations and disabled/progress stores).
 - `src/config.ts` — default values for the user-facing settings (tiles per staff, enabled flags, etc.).
-- `src/scan.ts` — the map scans: park-entrance detection, height-aware footpath network walk,
-  gardening-tile scan, ride-exit counting. Contains the shared connectivity primitives
-  (`footpathsConnect`/`pathLevelsConnect` for paths, `surfacesConnect`/`surfaceTilesConnect`
-  for land, `surfaceFenceBlocksWalking` for fences), the `footpathBaseZsAt` stacked-level helper,
-  `lastScanComponentOf` (walk-graph components of the last scan) and the pure
-  `footpathIsElevated`/`footpathEdgeZ` helpers.
-- `src/staff.ts` — staff roster logic: hire/fire, classification (cleanup vs gardening), patrol-area
-  assignment and teleporting (single serialised queue), the Hired/Assigned refresh.
+- `src/settings.ts` — one-time hydration and versioned, validated shared-storage persistence for all
+  staff settings; subscribed writes are unsubscribed by the test reset to prevent duplicate listeners.
+- `src/scan.ts` — map scans seeded by every park entrance (or all owned paths when no entrance
+  exists), a height-aware chunked footpath walk, gardening-tile scan, connected-exit counting,
+  per-component work counts, and scan-generation cancellation. Contains the shared connectivity
+  primitives (`footpathsConnect`/`pathLevelsConnect`, `surfacesConnect`/`surfaceTilesConnect`,
+  `surfaceFenceBlocksWalking`), stacked-level helpers, and pure geometry helpers.
+- `src/paths/path-graph.ts` — thin `PathNavigator` wrappers and the canonical connected-ride-exit
+  lookup shared by Needed counts and both assignment modes. It is not a second zoning graph.
+- `src/staff.ts` — staff roster logic: hire/fire (typed results and new peep ids), classification,
+  stable graph-distance area matching, diff-based patrol updates, and serialised teleports.
+- `src/auto.ts` — incremental auto-queue lifecycle and debounced reconciliation for removals,
+  map/ride changes, external roster changes and settings changes.
+- `src/staff-auto.ts` — synchronous per-purpose auto areas, persistent coverage/adjacency indexes,
+  overlapping entertainer slots, FIFO hires, rollback and generation-safe callbacks.
 - `src/i18n/` — translation dictionaries (en-GB, de-DE) and the `t()` helper.
 - `@openrct2/types` (npm dev dependency) — official OpenRCT2 scripting API type definitions,
   providing `node_modules/@openrct2/types/openrct2.d.ts`. Kept up to date via `npm update`; do not
@@ -62,16 +69,16 @@ used by handymen/guards.
 - `openrct2-staff-manager.slnx` / `openrct2-staff-manager.esproj` — Visual Studio JavaScript/TypeScript
   project so the plugin can be opened and built from Visual Studio. `BaseIntermediateOutputPath` is set to
   `.tmp\obj\` so VS build artefacts don't pollute the repo root.
-- `.github/workflows/release.yml` — CI pipeline that builds the plugin, runs the tests, and publishes
-  a GitHub Release with `dist/staff-manager.js` attached whenever a tag matching `v*` is pushed.
-- `test/` — Vitest unit tests for the pure, testable logic in `src/`.
+- `.github/workflows/release.yml` — release-please automation on `main`; the publish job runs full
+  `npm run verify` on Node 24 before attaching `dist/staff-manager.js` and publishing a draft release.
+- `test/` — Vitest unit and orchestration tests using fake game/map/object/context seams.
 
 ## Build & run
 
 ```powershell
 npm install        # first time only
 npm run build      # verify + esbuild bundle + deploy to local OpenRCT2 plugin folder
-npm run verify     # lint + test + tsc typecheck (no bundle/deploy)
+npm run verify     # format + lint + coverage-gated tests + tsc typecheck (no bundle/deploy)
 npm run dev        # bundle + deploy only, skipping verify - fast inner dev loop
 npm run watch       # bundle.ts --watch, for iterative development (does not auto-deploy)
 npm test           # run the unit tests alone (vitest run)
@@ -90,8 +97,9 @@ Requires Node.js and npm on PATH. In Visual Studio, building the `.esproj`/`.sln
 - The compiled output has no runtime module system — the plugin must remain a single self-contained
   script, so internal modules are only allowed via `import`/`export` that esbuild bundles into the
   output file. Do not split into separate compiled output files.
-- Note that map scans and bulk assignments currently run synchronously (they are not chunked
-  across ticks with `forEachAsync`/`context.setTimeout`). Staff teleports ARE serialised through a
+- Footpath traversal (128 nodes), gardening (16 columns), staffing and assignment are chunked across
+  ticks. Every scan has a generation token: older path/garden callbacks must not publish over a newer
+  scan (`cancelScan`/`scanInProgressStore`). Staff teleports ARE serialised through a
   single queue (`teleportQueue`/`processTeleportQueue`) because OpenRCT2 only supports one peep
   being picked up at a time — preserve this when adding any teleport logic. `processTeleportQueue`
   continues on the next tick via `context.setTimeout` rather than recursing, so a large queue
@@ -102,9 +110,14 @@ Requires Node.js and npm on PATH. In Visual Studio, building the `.esproj`/`.sln
   (`autoAreasByPurpose` / `AutoArea`), _not_ against the live staff roster/`patrolArea`s — those
   only update after async `staffhire`/`patrolArea.add` calls complete, so reading them mid-drag would
   hire one member per tile. Consecutive connected tiles extend one area up to its tiles/staff cap, hiring
-  a new member only when nothing adjacent is under the cap; hires are serialised one per purpose via
-  `queueAutoHire`. Ghost (hover) footpath tiles are filtered out in `queueTileIfPlacedPath` in
-  `src/auto.ts` so hovering never hires staff. Preserve this synchronous tracking when touching auto mode.
+  a new member only when nothing adjacent is under the cap. Hires use a per-purpose FIFO, bind the
+  returned `StaffHireNewActionResult.peep`, roll back failed/unresolved areas, and ignore stale
+  generations. Ghost placements/removals never trigger hires or reconciliation. Never discard new
+  player edits because a batch is busy, and always advance past a failed tile. Removals, external
+  roster edits, relevant map/ride edits and setting changes instead schedule one debounced full
+  reconciliation. Manual passes and disabling auto invalidate cached auto areas via `resetAutoAreas`.
+  Entertainer slots sharing a zone must all stay at `entertainersPerAreaStore` and receive the same
+  nodes. Preserve these invariants when touching auto mode.
   Auto areas track **tile levels**, not tiles: an `AutoArea` is a set of `(x, y, baseZ)` nodes
   (`pathNodeKey`), because the engine's patrol area API is x/y-only (z-less) and a tile can carry
   stacked footpaths (a bridge over a ground path) that belong to separate walkable networks. Decisions
@@ -136,11 +149,9 @@ Requires Node.js and npm on PATH. In Visual Studio, building the `.esproj`/`.sln
 
 ## Releasing
 
-1. Bump `version` in `package.json` (the `registerPlugin` version is injected from it at build
-   time by `bundle.ts`).
-2. Commit, then create and push a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. The `release.yml` workflow builds the plugin and publishes a GitHub Release with
-   `dist/staff-manager.js` attached automatically.
+Releases are automated with release-please on `main`; do not manually bump versions/edit changelogs or
+manually tag releases. Merge the release PR through the normal PR flow. The publish job verifies on
+Node 24, bundles and attaches the plugin, rewrites notes, then publishes the draft. See CONTRIBUTING.md.
 
 ## Testing changes
 
@@ -152,11 +163,9 @@ Validate changes by:
 
 ### Tests
 
-Unit tests live in `test/` and cover the pure, testable logic in `src/` (they don't touch
-OpenRCT2's live map/UI). They run on every `npm run build` and in CI (both workflows run
-`npm test`). Because the bundled plugin runs in QuickJS-NG with no module loader, tests only
-exercise exported pure helpers (`computeNeeded`, `tileKey`, `isValidStationExit`,
-`classifyHandyman`, config defaults, …). OpenRCT2 globals that functions read at call time
-(e.g. `map.size`) are stubbed in `beforeAll`/`afterAll`; never import `src/ui.ts` in a test.
-When adding a new pure helper worth testing, export it from its module and add a `describe`/`it`
-case in `test/`. Avoid relying on notes that map scans and bulk assignments run synchronously.
+Unit/orchestration tests live in `test/` and use fake game/map/object-manager seams, fake timers,
+and an optional deferred-action mode in `FakeContext`; they do not touch a real park. They run on
+every build and in CI (`npm run coverage`, which also enforces thresholds). Mocked FlexUI tests may
+exercise `ui.ts`, but `main.test.ts` verifies registration without a real game. Test failure and
+cancellation paths as well as pure helpers: delayed hires, action errors, overlapping scans, queue
+exceptions and disabling auto mid-batch. Reset all cached objects/settings/areas between tests.

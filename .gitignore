@@ -2,5 +2,7 @@ node_modules/
 dist/
 coverage/
 *.log
+# Visual Studio per-user project settings (e.g. *.esproj.user)
+*.user
 /.vs
 /.tmp

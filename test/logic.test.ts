@@ -11,7 +11,7 @@ import {
 	classifyHandyman,
 } from "../src/staff";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { computeNeeded } from "../src/store";
+import { computeNeeded, computeNeededForAreas } from "../src/store";
 
 // Stub the OpenRCT2 global `map` object so functions that read map.size work.
 const testGlobal = globalThis as unknown as { map?: { size: CoordsXY } };
@@ -34,6 +34,13 @@ describe("computeNeeded", () => {
 		expect(computeNeeded(0, 8)).toBe(0);
 		expect(computeNeeded(100, 0)).toBe(0);
 		expect(computeNeeded(-5, 8)).toBe(0);
+	});
+});
+
+describe("computeNeededForAreas", () => {
+	it("rounds each disconnected component independently", () => {
+		expect(computeNeededForAreas([8, 8], 16, 16)).toBe(2);
+		expect(computeNeededForAreas([], 16, 16)).toBe(1);
 	});
 });
 

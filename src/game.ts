@@ -72,6 +72,14 @@ const realGameContext: GameContext = {
 		context.clearTimeout(handle);
 	},
 	executeAction(action: string, args: object, callback: (result: GameActionResult) => void): void {
+		if ("undefined" !== typeof network && network.mode === "client") {
+			callback({
+				error: 1,
+				errorTitle: "Staff Manager is unavailable on network clients",
+				errorMessage: "Run Staff Manager in single-player or on the server.",
+			});
+			return;
+		}
 		context.executeAction(action, args, callback);
 	},
 	subscribe(hook: "action.execute", callback: (event: GameActionEventArgs) => void): IDisposable {

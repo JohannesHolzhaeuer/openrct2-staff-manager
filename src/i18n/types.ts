@@ -16,6 +16,11 @@ export interface Translations {
 	"parkEntrance.tooltip": string;
 
 	"applyMessage.tooltip": string;
+	"apply.preview": string;
+	"confirm.title": string;
+	"confirm.fireWarning": string;
+	"confirm.cancel": string;
+	"confirm.adjust": string;
 	"progress.tooltip": string;
 
 	"auto.on": string;
@@ -28,6 +33,9 @@ export interface Translations {
 	"status.assigningMechanics": string;
 	"status.adjusting": string;
 	"status.done": string;
+	"status.scanning": string;
+	"status.reconciling": string;
+	"status.autoError": string;
 
 	"button.adjustAndAssign": string;
 	"button.adjustAndAssign.tooltip": string;

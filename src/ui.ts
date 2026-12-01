@@ -55,10 +55,13 @@ import {
 	progressStore,
 	queueTilesCountStore,
 	rideExitCountStore,
+	scanInProgressStore,
 	staffControlsDisabledStore,
 	statusTextStore,
 } from "./store";
 import { findAndReportParkEntrance, scanFootpathNetwork } from "./scan";
+import { hydrateStaffSettings } from "./settings";
+import { resetAutoAreas } from "./staff-auto";
 import { setAutoEnabled } from "./auto";
 import { t } from "./i18n";
 
@@ -133,7 +136,7 @@ const statRow = function statRow(options: {
 	});
 };
 
-const differenceColor = function differenceColor(d: number): string {
+export const differenceColor = function differenceColor(d: number): string {
 	if (0 < d) {
 		return "{GREEN}";
 	}
@@ -652,6 +655,132 @@ const progressFillWidthStore = compute(
 	},
 );
 
+const adjustRunInProgressStore = flexStore<boolean>(false);
+const displayedStatusStore = compute(
+	statusTextStore,
+	scanInProgressStore,
+	function displayStatus(status: string, scanning: boolean): string {
+		return scanning && 0 === status.length ? t("status.scanning") : status;
+	},
+);
+
+interface AdjustmentPreview {
+	hire: number;
+	fire: number;
+	reassign: number;
+}
+
+const calculateAdjustmentPreview = function calculateAdjustmentPreview(): AdjustmentPreview {
+	const counts: { hired: number; needed: number }[] = [
+		{ hired: handymenHiredStore.get(), needed: handymenNeededStore.get() },
+		{ hired: guardsHiredStore.get(), needed: guardsNeededStore.get() },
+		{ hired: entertainersHiredStore.get(), needed: entertainersNeededStore.get() },
+		{ hired: mechanicsHiredStore.get(), needed: mechanicsNeededStore.get() },
+	];
+	return counts.reduce<AdjustmentPreview>(
+		function sumPreview(preview, count) {
+			const difference = count.needed - count.hired;
+			preview.hire += Math.max(0, difference);
+			preview.fire += Math.max(0, -difference);
+			preview.reassign += count.needed;
+			return preview;
+		},
+		{ hire: 0, fire: 0, reassign: 0 },
+	);
+};
+
+const previewText = function previewText(preview: AdjustmentPreview): string {
+	return t("apply.preview", preview.hire, preview.fire, preview.reassign);
+};
+
+const executeAdjustment = function executeAdjustment(): void {
+	if (adjustRunInProgressStore.get() || scanInProgressStore.get()) {
+		return;
+	}
+	adjustRunInProgressStore.set(true);
+	resetAutoAreas();
+	progressStore.set(0);
+	adjustStaffCounts(function onStaffAdjusted() {
+		assignStaff(function onStaffAssigned() {
+			adjustRunInProgressStore.set(false);
+			hasRanAdjustAndAssignStore.set(true);
+			resetAutoAreas();
+			refreshHiredAndAssignedStaffCounts();
+		});
+	});
+};
+
+let confirmationWindow: ReturnType<WindowTemplate["open"]> | undefined = undefined;
+
+const closeConfirmation = function closeConfirmation(): void {
+	confirmationWindow?.close();
+	confirmationWindow = undefined;
+};
+
+const openFireConfirmation = function openFireConfirmation(preview: AdjustmentPreview): void {
+	if (confirmationWindow) {
+		confirmationWindow.focus();
+		return;
+	}
+	confirmationWindow = flexWindow({
+		title: t("confirm.title"),
+		position: "center",
+		width: 430,
+		height: 150,
+		padding: 8,
+		onClose: function onClose() {
+			confirmationWindow = undefined;
+		},
+		content: [
+			vertical({
+				spacing: 10,
+				padding: 8,
+				content: [
+					label({
+						text: t("confirm.fireWarning", preview.fire),
+						width: "100%",
+						height: 40,
+					}),
+					horizontal({
+						spacing: 8,
+						width: "100%",
+						content: [
+							button({
+								text: t("confirm.cancel"),
+								width: "1w",
+								height: 24,
+								onClick: closeConfirmation,
+							}),
+							button({
+								text: t("confirm.adjust", preview.fire),
+								width: "1w",
+								height: 24,
+								onClick: function onClickConfirm() {
+									closeConfirmation();
+									executeAdjustment();
+								},
+							}),
+						],
+					}),
+				],
+			}),
+		],
+	}).open();
+};
+
+const requestAdjustment = function requestAdjustment(): void {
+	if (adjustRunInProgressStore.get() || scanInProgressStore.get()) {
+		return;
+	}
+	const preview = calculateAdjustmentPreview();
+	statusTextStore.set(previewText(preview));
+	if (0 < preview.fire) {
+		openFireConfirmation(preview);
+	} else {
+		executeAdjustment();
+	}
+};
+
 const staffManagerWindowTemplate = function staffManagerWindowTemplate(): WindowTemplate {
 	const windowWidth = 430; // 400 + room for the section icon column on the left
 	return flexWindow({
@@ -777,7 +906,7 @@ const staffManagerWindowTemplate = function staffManagerWindowTemplate(): Window
 								],
 							}),
 							label({
-								text: statusTextStore,
+								text: displayedStatusStore,
 								width: "100%",
 								height: APPLY_MESSAGE_ROW_HEIGHT,
 								alignment: "centred",
@@ -793,12 +922,14 @@ const staffManagerWindowTemplate = function staffManagerWindowTemplate(): Window
 										width: "100%",
 										height: APPLY_ROW_HEIGHT,
 										tooltip: t("button.adjustAndAssign.tooltip"),
-										onClick: function onClick() {
-											hasRanAdjustAndAssignStore.set(true);
-											progressStore.set(0);
-											statusTextStore.set("");
-											adjustStaffCounts(assignStaff);
-										},
+										disabled: compute(
+											adjustRunInProgressStore,
+											scanInProgressStore,
+											function adjustmentDisabled(running, scanning) {
+												return running || scanning;
+											},
+										),
+										onClick: requestAdjustment,
 									}),
 								],
 							}),
@@ -832,8 +963,9 @@ const staffManagerWindowTemplate = function staffManagerWindowTemplate(): Window
 										tooltip: t("auto.tooltip"),
 										disabled: compute(
 											hasRanAdjustAndAssignStore,
-											function autoToggleDisabled(hasRun) {
-												return !hasRun;
+											autoEnabledStore,
+											function autoToggleDisabled(hasRun, enabled) {
+												return !hasRun && !enabled;
 											},
 										),
 										onChange: function onChange(pressed) {
@@ -851,6 +983,7 @@ const staffManagerWindowTemplate = function staffManagerWindowTemplate(): Window
 };
 
 export const openWindow = function openWindow(): void {
+	hydrateStaffSettings();
 	staffManagerWindowTemplate().open();
 	refreshHiredAndAssignedStaffCounts();
 	findAndReportParkEntrance();
