@@ -277,7 +277,7 @@ export const footpathBaseZsAt = function footpathBaseZsAt(x: number, y: number):
 // Whether the footpath level `fromBaseZ` on tile (fromX, fromY) is genuinely
 // walkable-adjacent to the footpath level `toBaseZ` on the neighbouring tile
 // (toX, toY): the two paths must meet at the same height on their shared
-// edge (see footpathsConnect). Level-to-level, both ways: a tile can carry
+// edge as reported by PathNavigator. Level-to-level, both ways: a tile can carry
 // several stacked footpaths (a bridge over a ground path), and the ground
 // level may well be adjacent at x/y while the bridge level above it is not -
 // checking "any level on the to tile" would still glue the two height
@@ -301,14 +301,6 @@ export const pathLevelsConnect = function pathLevelsConnect(
 	if (isCardinalX === isCardinalY) {
 		return false;
 	}
-	// The shared edge's direction from `from`'s perspective (0=-X, 1=+Y,
-	// 2=+X, 3=-Y).
-	let direction = -1;
-	if (isCardinalX) {
-		direction = 1 === dx ? 2 : 0;
-	} else {
-		direction = 1 === dy ? 1 : 3;
-	}
 	const fromFootpath = findFootpathElements(from.x, from.y).find(function isMatchingLevel(fp) {
 		return !fp.isGhost && from.baseZ === fp.baseZ;
 	});
@@ -321,7 +313,15 @@ export const pathLevelsConnect = function pathLevelsConnect(
 	if (undefined === toFootpath) {
 		return false;
 	}
-	return footpathsConnect(fromFootpath, toFootpath, direction);
+	return getConnectedPaths({ x: from.x, y: from.y, z: from.baseZ }).some(
+		function atToNode(connection) {
+			return (
+				Math.floor(connection.position.x / 32) === to.x &&
+				Math.floor(connection.position.y / 32) === to.y &&
+				connection.position.z === to.baseZ
+			);
+		},
+	);
 };
 
 // Whether staff can walk between two neighbouring *land* tiles (used for gardening
@@ -543,6 +543,7 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 		y: number;
 		z: number | undefined;
 		fromDirection: number;
+		targetBaseZ: number | undefined;
 	}
 	const stack: PendingStep[] = [];
 
@@ -555,6 +556,7 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 				y: entranceTile.y,
 				z: undefined,
 				fromDirection: 0,
+				targetBaseZ: undefined,
 			});
 		} else {
 			for (let d = 0; d < DIRECTION_OFFSETS.length; d++) {
@@ -564,6 +566,7 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 					y: entranceTile.y + offset.y,
 					z: undefined,
 					fromDirection: oppositeDirection(d),
+					targetBaseZ: undefined,
 				});
 			}
 		}
@@ -603,8 +606,10 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 					// Only step onto this path if it actually meets the path we came
 					// from at the same height.
 					if (
-						undefined === current.z ||
-						footpathEdgeZ(footpath, current.fromDirection) === current.z
+						current.targetBaseZ !== undefined
+							? footpath.baseZ === current.targetBaseZ
+							: undefined === current.z ||
+								footpathEdgeZ(footpath, current.fromDirection) === current.z
 					) {
 						const nodeKey = pathNodeKey(current.x, current.y, footpath.baseZ);
 						if (!visited.has(nodeKey)) {
@@ -630,63 +635,50 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 								allTiles.push(info);
 							}
 
-							const connectedNeighbourKeys = new Set<string>();
+							const connectionsByTile = new Map<string, PathConnection[]>();
 							for (const connection of getConnectedPaths({
 								x: current.x,
 								y: current.y,
 								z: footpath.baseZ,
 							})) {
-								connectedNeighbourKeys.add(
-									tileKey(
-										Math.floor(connection.position.x / 32),
-										Math.floor(connection.position.y / 32),
-									),
+								const key = tileKey(
+									Math.floor(connection.position.x / 32),
+									Math.floor(connection.position.y / 32),
 								);
+								const connections = connectionsByTile.get(key) ?? [];
+								connections.push(connection);
+								connectionsByTile.set(key, connections);
 							}
 							for (let d = 0; d < DIRECTION_OFFSETS.length; d++) {
 								const offset = DIRECTION_OFFSETS[d];
 								const neighbour = { x: current.x + offset.x, y: current.y + offset.y };
-								if (connectedNeighbourKeys.has(tileKey(neighbour.x, neighbour.y))) {
-									const edgeZ = footpathEdgeZ(footpath, d);
-									// Record the walkable link OUT of this node. A node is keyed by
-									// (x, y, baseZ) (see pathNodeKey), so a tile carrying stacked
-									// footpaths (e.g. a bridge over a ground path) is several distinct
-									// nodes - one per height - and this node may only link to the
-									// neighbour node that actually meets it at the shared edge height.
-									// Resolving that neighbour node via findFootpathAtEdge (matching the
-									// edge height) is what stops one node from bridging two stacked
-									// networks into a single, unreachable area: a ground node no longer
-									// links to the bridge node sitting on the same tile, and vice versa.
-									// Only the outbound edge is recorded here; the neighbour records its
-									// own outbound edge back to us when it is walked, so both directions
-									// land (and a link to a neighbour that is not itself a node - e.g. an
-									// unowned, non-elevated road tile - is simply not recorded).
+								const connections = connectionsByTile.get(tileKey(neighbour.x, neighbour.y)) ?? [];
+								for (const connection of connections) {
+									const neighbourNodeKey = pathNodeKey(
+										neighbour.x,
+										neighbour.y,
+										connection.position.z,
+									);
 									if (info !== undefined) {
-										const neighbourFootpaths = getFootpaths(neighbour.x, neighbour.y);
-										const neighbourFootpath = findFootpathAtEdge(
-											oppositeDirection(d),
-											edgeZ,
-											neighbourFootpaths,
+										const neighbourFootpath = getFootpaths(neighbour.x, neighbour.y).find(
+											function atConnectionLevel(fp) {
+												return fp.baseZ === connection.position.z;
+											},
 										);
 										if (
 											neighbourFootpath !== undefined &&
-											isOwnedOrElevated(neighbour.x, neighbour.y, neighbourFootpath)
+											isOwnedOrElevated(neighbour.x, neighbour.y, neighbourFootpath) &&
+											!info.neighbourKeys.includes(neighbourNodeKey)
 										) {
-											const neighbourNodeKey = pathNodeKey(
-												neighbour.x,
-												neighbour.y,
-												neighbourFootpath.baseZ,
-											);
-											if (!info.neighbourKeys.includes(neighbourNodeKey)) {
-												info.neighbourKeys.push(neighbourNodeKey);
-											}
+											info.neighbourKeys.push(neighbourNodeKey);
 										}
 									}
 									stack.push({
 										x: neighbour.x,
 										y: neighbour.y,
-										z: edgeZ,
+										z: undefined,
 										fromDirection: oppositeDirection(d),
+										targetBaseZ: connection.position.z,
 									});
 								}
 							}
@@ -796,6 +788,7 @@ interface GardeningSweepState {
 	ownedTiles: number;
 	isGardenTile: Set<string>;
 	connectorKeys: Set<string>;
+	surfacesByKey: Map<string, SurfaceElement | undefined>;
 	grassStyleIndices: Set<number>;
 }
 
@@ -807,6 +800,7 @@ const newGardeningSweepState = function newGardeningSweepState(): GardeningSweep
 		// Owned footpath tiles that act as walkable connectors between garden work
 		// tiles, so a gardener can reach (and join) grass areas split by a path.
 		connectorKeys: new Set<string>(),
+		surfacesByKey: new Map<string, SurfaceElement | undefined>(),
 		grassStyleIndices: grassSurfaceStyleIndices(),
 	};
 };
@@ -826,6 +820,7 @@ const scanGardeningColumn = function scanGardeningColumn(
 			const tile = gameMap().getTile(x, y);
 			const surface = findSurfaceElement(tile);
 			const tileKeyStr = tileKey(x, y);
+			state.surfacesByKey.set(tileKeyStr, surface);
 			if (!hasBlockingElement(tile, surfaceBaseZOr0(surface))) {
 				const footpaths = findFootpathElementsOnTile(tile);
 				if (0 < footpaths.length) {
@@ -901,7 +896,7 @@ const groupGardeningTiles = function groupGardeningTiles(state: GardeningSweepSt
 				break;
 			}
 			const currentKey = tileKey(current.x, current.y);
-			const surface = findSurfaceElement(gameMap().getTile(current.x, current.y));
+			const surface = state.surfacesByKey.get(currentKey);
 			const info: PathTileInfo = {
 				x: current.x,
 				y: current.y,
@@ -918,7 +913,7 @@ const groupGardeningTiles = function groupGardeningTiles(state: GardeningSweepSt
 			for (const offset of CARDINAL_NEIGHBOUR_OFFSETS) {
 				const neighbour = { x: current.x + offset.x, y: current.y + offset.y };
 				const neighbourKey = tileKey(neighbour.x, neighbour.y);
-				const neighbourSurface = findSurfaceElement(gameMap().getTile(neighbour.x, neighbour.y));
+				const neighbourSurface = state.surfacesByKey.get(neighbourKey);
 				// Walk on to any walkable node (garden work or connector footpath tile).
 				if (
 					walkKeys.has(neighbourKey) &&
@@ -930,7 +925,7 @@ const groupGardeningTiles = function groupGardeningTiles(state: GardeningSweepSt
 					// areas rather than in one patrol area a handyman gets stuck
 					// in.
 					surfacesConnect(surface, neighbourSurface) &&
-					// A park fence or path railing on either side of the shared edge blocks
+					// A park fence on either side of the shared edge blocks
 					// walking between the two tiles, so they must remain separate areas.
 					!surfaceFenceBlocksWalking(current, neighbour)
 				) {
@@ -1005,12 +1000,20 @@ export const countRideExits = function countRideExits(): number {
 	return count;
 };
 
-// Returns connected-component sizes, optionally excluding queue nodes. Excluded
-// queues do not act as bridges between plain-path regions.
-export const pathComponentWorkCounts = function pathComponentWorkCounts(
+export const pathWorkTileCount = function pathWorkTileCount(tiles: PathTileInfo[]): number {
+	return new Set(
+		tiles.map(function workTileKey(tile) {
+			return tileKey(tile.x, tile.y);
+		}),
+	).size;
+};
+
+// Groups connected walkable components, optionally excluding queue nodes. Each
+// returned component keeps levels for connectivity; staffing uses distinct x/y tiles.
+export const groupPathComponents = function groupPathComponents(
 	tiles: PathTileInfo[],
 	includeQueues: boolean,
-): number[] {
+): PathTileInfo[][] {
 	const indexByKey = new Map<string, number>();
 	for (let i = 0; i < tiles.length; i++) {
 		if (includeQueues || !tiles[i].isQueue) {
@@ -1018,12 +1021,12 @@ export const pathComponentWorkCounts = function pathComponentWorkCounts(
 		}
 	}
 	const componentOf = new Map<number, number>();
-	const counts: number[] = [];
+	const components: PathTileInfo[][] = [];
 	for (let i = 0; i < tiles.length; i++) {
 		const key = pathNodeKey(tiles[i].x, tiles[i].y, tiles[i].baseZ);
 		if (indexByKey.has(key) && !componentOf.has(i)) {
-			const id = counts.length;
-			let count = 0;
+			const id = components.length;
+			const component: PathTileInfo[] = [];
 			const stack = [i];
 			componentOf.set(i, id);
 			while (0 < stack.length) {
@@ -1031,7 +1034,7 @@ export const pathComponentWorkCounts = function pathComponentWorkCounts(
 				if (current === undefined) {
 					break;
 				}
-				count++;
+				component.push(tiles[current]);
 				for (const neighbourKey of tiles[current].neighbourKeys) {
 					const neighbour = indexByKey.get(neighbourKey);
 					if (neighbour !== undefined && !componentOf.has(neighbour)) {
@@ -1040,10 +1043,18 @@ export const pathComponentWorkCounts = function pathComponentWorkCounts(
 					}
 				}
 			}
-			counts.push(count);
+			components.push(component);
 		}
 	}
-	return counts;
+	return components;
+};
+
+// Returns connected-component work sizes, optionally excluding queue nodes.
+export const pathComponentWorkCounts = function pathComponentWorkCounts(
+	tiles: PathTileInfo[],
+	includeQueues: boolean,
+): number[] {
+	return groupPathComponents(tiles, includeQueues).map(pathWorkTileCount);
 };
 
 // --- Cached scan results (for Assign) ---------------------------------------------
@@ -1064,6 +1075,25 @@ export let lastGardenAreas: PathTileInfo[][] = [];
 // patrol area.
 let componentCacheTiles: PathTileInfo[] | undefined = undefined;
 let componentCache: Map<string, number> | undefined = undefined;
+
+export const resetScanResults = function resetScanResults(): void {
+	cancelScan();
+	lastAllPathTiles = [];
+	lastGardenAreas = [];
+	componentCacheTiles = undefined;
+	componentCache = undefined;
+	invalidateGrassSurfaceStyleCache();
+	pathTilesCountStore.set(0);
+	queueTilesCountStore.set(0);
+	cleanupAreaSizesStore.set([]);
+	plainPathAreaSizesStore.set([]);
+	gardenTilesCountStore.set(0);
+	gardenAreaSizesStore.set([]);
+	rideExitCountStore.set(0);
+	ownedTilesCountStore.set(0);
+	tilesCalculatedStore.set(false);
+	parkEntranceInfoStore.set("");
+};
 
 // The connected-component id of the given path node within the most recent
 // scan's footpath network, or undefined if the node is not part of that
@@ -1195,9 +1225,9 @@ export const worldToTile = function worldToTile(x: number, y: number): CoordsXY 
 const COLUMNS_PER_TICK = 16;
 const PATH_NODES_PER_TICK = 128;
 
-// Delay between chunks, in ms. Zero still yields to the game loop (the callback
-// runs on a later tick), which is all that's needed to keep the game responsive.
-const SCAN_TICK_DELAY = 0;
+// Delay between chunks. As with staff batching, zero re-enters in the same
+// timer pass on some engine versions, so use one tick to guarantee a real yield.
+const SCAN_TICK_DELAY = 1;
 
 // Publishes a completed scan's results to the stores.
 const publishScanResults = function publishScanResults(

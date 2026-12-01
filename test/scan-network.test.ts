@@ -227,6 +227,7 @@ describe("scanFootpathNetwork (end-to-end)", () => {
 		expect(pathTilesCountStore.get()).toBe(0);
 		ctx.runAllTimers();
 		expect(pathTilesCountStore.get()).toBe(140);
+		expect(ctx.delays.every((delay) => 0 < delay)).toBe(true);
 	});
 
 	it("cancels pending scan work without publishing partial results", () => {
@@ -302,6 +303,14 @@ describe("pathComponentWorkCounts", () => {
 		];
 		expect(pathComponentWorkCounts(tiles, true)).toEqual([3]);
 		expect(pathComponentWorkCounts(tiles, false)).toEqual([1, 1]);
+	});
+
+	it("counts stacked levels as one work tile", () => {
+		const tiles: PathTileInfo[] = [
+			{ x: 1, y: 1, baseHeight: 1, baseZ: 16, isQueue: false, neighbourKeys: ["1,1,32"] },
+			{ x: 1, y: 1, baseHeight: 2, baseZ: 32, isQueue: false, neighbourKeys: ["1,1,16"] },
+		];
+		expect(pathComponentWorkCounts(tiles, true)).toEqual([1]);
 	});
 });
 

@@ -97,6 +97,12 @@ export const hydrateStaffSettings = function hydrateStaffSettings(): void {
 	}
 };
 
+// Reload settings when a new park has its own storage and store subscribers.
+export const reloadStaffSettings = function reloadStaffSettings(): void {
+	resetStaffSettingsForTests();
+	hydrateStaffSettings();
+};
+
 // Test seam only: storage, like the game map, is replaced between test cases.
 export const resetStaffSettingsForTests = function resetStaffSettingsForTests(): void {
 	for (const unsubscribe of subscriptions) {

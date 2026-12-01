@@ -23,7 +23,8 @@ used by handymen/guards.
 
 ## Key files
 
-- `src/main.ts` — entry point: registers the plugin and the map-toolbar menu item.
+- `src/main.ts` — entry point: registers the plugin/menu item and hydrates staff settings **before**
+  `initAuto()`, so persisted auto mode cannot reconcile using compile-time defaults.
 - `src/ui.ts` — the flexui window and its widgets (titles/labels/spinners/toggles/sliders).
 - `src/store.ts` — the reactive stores (raw scan counts, per-component work sizes, user settings,
   hired/assigned counts, derived Needed computations and disabled/progress stores).
@@ -103,7 +104,9 @@ Requires Node.js and npm on PATH. In Visual Studio, building the `.esproj`/`.sln
   single queue (`teleportQueue`/`processTeleportQueue`) because OpenRCT2 only supports one peep
   being picked up at a time — preserve this when adding any teleport logic. `processTeleportQueue`
   continues on the next tick via `context.setTimeout` rather than recursing, so a large queue
-  never blows the call stack. Never teleport a **gardening** handyman onto a queue/fenced tile —
+  never blows the call stack. Each operation has a token plus watchdog: exceptions and lost callbacks
+  must not wedge the queue, and a late callback must not disturb a later operation. Never teleport a
+  **gardening** handyman onto a queue/fenced tile —
   pick a non-queue work tile from the same area so they can reach the grass.
 - Automatic mode (`src/auto.ts` + the "Incremental automatic helpers" in `src/staff-auto.ts`) decides
   **synchronously** against an in-memory record of each purpose's assigned areas
@@ -126,6 +129,14 @@ Requires Node.js and npm on PATH. In Visual Studio, building the `.esproj`/`.sln
   scan's walk-graph components (`lastScanComponentOf`) so a bridge level is never glued onto a
   ground-level area (or vice versa) — the classic "handyman patrols a bridge and the garden under it"
   bug.
+- Path connections and `connection.position.z` are authoritative; don't reconstruct a connected node
+  independently with slope arithmetic. For density/cap calculations count distinct x/y work tiles,
+  not levels. Every component counted by Needed must receive areas for cleanup, guards and
+  entertainers (not only gardens) whenever the roster matches Needed; avoid global chunk-index drops.
+  An at-cap adjacent area must not hide another connected under-cap area.
+- `map.changed` resets auto areas/mechanic state, scans, settings hydration and teleport tokens, then
+  reloads storage and reconciles or rescans. `resetAutoForTests` and `resetStaffSettingsForTests` also
+  dispose old subscriptions; do not replace fake contexts while retaining their callbacks.
 - Plugin metadata (name, version, author) is set in the `registerPlugin(...)` call at the bottom
   of `src/main.ts`. The `version` is build-injected, not hardcoded: `bundle.ts` reads it from
   `package.json` and `define`s it in as the `STAFF_MANAGER_VERSION` global (declared in

@@ -74,4 +74,16 @@ describe("main", () => {
 		await import("../src/main");
 		expect(() => capturedMain?.()).not.toThrow();
 	});
+
+	it("hydrates persisted staffing settings before initialising auto mode", async () => {
+		const context = testGlobal.context;
+		if (context) {
+			context.sharedStorage.get = (key: string, fallback: unknown): unknown =>
+				"staffManager.settings.v2.guardDensity" === key ? 37 : fallback;
+		}
+		await import("../src/main");
+		capturedMain?.();
+		const { guardsTilesPerStaffStore } = await import("../src/store");
+		expect(guardsTilesPerStaffStore.get()).toBe(37);
+	});
 });

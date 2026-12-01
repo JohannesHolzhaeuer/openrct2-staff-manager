@@ -1,9 +1,11 @@
 import {
 	type PathTileInfo,
+	groupPathComponents,
 	isValidStationExit,
 	lastAllPathTiles,
 	lastGardenAreas,
 	pathNodeKey,
+	pathWorkTileCount,
 } from "./scan";
 import {
 	computeNeeded,
@@ -13,16 +15,19 @@ import {
 	entertainersIncludeQueueStore,
 	entertainersNeededStore,
 	entertainersPerAreaStore,
+	entertainersTilesPerStaffStore,
 	guardsAssignedStore,
 	guardsEnabledStore,
 	guardsHiredStore,
 	guardsNeededStore,
+	guardsTilesPerStaffStore,
 	handymenAssignedStore,
 	handymenCleanupNeededStore,
 	handymenEnabledStore,
 	handymenGardeningNeededStore,
 	handymenHiredStore,
 	handymenMowerTilesPerStaffStore,
+	handymenTilesPerStaffStore,
 	mechanicsAssignedStore,
 	mechanicsEnabledStore,
 	mechanicsHiredStore,
@@ -350,6 +355,9 @@ let staffAdjustmentErrors: string[] = [];
 
 export const adjustStaffCounts = function adjustStaffCounts(onComplete?: () => void): void {
 	staffAdjustmentErrors = [];
+	// Reuse existing handymen for a changed cleanup/gardening split before
+	// deciding that one purpose must be fired and the other newly hired.
+	reassignHandymenOrders();
 	// Snapshot the needed counts and collect every hire/fire action to run
 	// before issuing any of them, so the task list isn't affected by staff
 	// created/removed while it is being worked through.
@@ -527,6 +535,8 @@ interface PendingTeleport {
 }
 const teleportQueue: PendingTeleport[] = [];
 let teleportInProgress = false;
+let teleportOperation = 0;
+const TELEPORT_WATCHDOG_MS = 2000;
 
 const processTeleportQueue = function processTeleportQueue(): void {
 	if (teleportInProgress) {
@@ -537,30 +547,48 @@ const processTeleportQueue = function processTeleportQueue(): void {
 		return;
 	}
 	teleportInProgress = true;
-	// Continue on the next tick rather than recursing, so a large queue is
-	// processed iteratively across ticks instead of growing the call stack one frame
-	// per teleport (which overflowed it).
-	const scheduleNext = function scheduleNext(): void {
+	const operation = ++teleportOperation;
+	let finished = false;
+	let watchdog: number | undefined = undefined;
+	// Idempotent per operation: a late callback from an abandoned operation must
+	// not clear the watchdog or alter the next operation's state.
+	const finish = function finish(): void {
+		if (finished || operation !== teleportOperation) {
+			return;
+		}
+		finished = true;
+		if (watchdog !== undefined) {
+			gameContext().clearTimeout(watchdog);
+		}
 		teleportInProgress = false;
 		gameContext().setTimeout(processTeleportQueue, BATCH_TICK_DELAY);
 	};
-	gameContext().executeAction(
-		"peeppickup",
-		{ type: 0, id: next.id, x: 0, y: 0, z: 0, playerId: 0 },
-		function onPickupComplete(pickupResult) {
-			if (pickupResult.error) {
-				scheduleNext();
-				return;
-			}
-			gameContext().executeAction(
-				"peeppickup",
-				{ type: 2, id: next.id, x: next.x, y: next.y, z: next.z, playerId: 0 },
-				function onPlaceComplete() {
-					scheduleNext();
-				},
-			);
-		},
-	);
+	watchdog = gameContext().setTimeout(finish, TELEPORT_WATCHDOG_MS);
+	try {
+		gameContext().executeAction(
+			"peeppickup",
+			{ type: 0, id: next.id, x: 0, y: 0, z: 0, playerId: 0 },
+			function onPickupComplete(pickupResult) {
+				if (pickupResult.error) {
+					finish();
+					return;
+				}
+				try {
+					gameContext().executeAction(
+						"peeppickup",
+						{ type: 2, id: next.id, x: next.x, y: next.y, z: next.z, playerId: 0 },
+						function onPlaceComplete() {
+							finish();
+						},
+					);
+				} catch {
+					finish();
+				}
+			},
+		);
+	} catch {
+		finish();
+	}
 };
 
 export const teleportStaffToTile = function teleportStaffToTile(
@@ -573,6 +601,12 @@ export const teleportStaffToTile = function teleportStaffToTile(
 	}
 	teleportQueue.push({ id: id, x: target.x * 32 + 16, y: target.y * 32 + 16, z: target.z });
 	processTeleportQueue();
+};
+
+export const resetTeleports = function resetTeleports(): void {
+	teleportQueue.length = 0;
+	teleportOperation++;
+	teleportInProgress = false;
 };
 
 // Splits the given tile list into contiguous (spatially connected) chunks,
@@ -995,14 +1029,9 @@ const nearestTileNode = function nearestTileNode(
 };
 
 const graphDistancesFrom = function graphDistancesFrom(
-	tiles: PathTileInfo[],
+	byKey: Map<string, PathTileInfo>,
 	start: PathTileInfo,
 ): Map<string, number> {
-	const byKey = new Map(
-		tiles.map(function indexTile(t) {
-			return [pathNodeKey(t.x, t.y, t.baseZ), t] as const;
-		}),
-	);
 	const startKey = pathNodeKey(start.x, start.y, start.baseZ);
 	const distances = new Map<string, number>([[startKey, 0]]);
 	const queue = [startKey];
@@ -1039,12 +1068,17 @@ export const matchStaffToAreas = function matchStaffToAreas(
 		return (a.id ?? 0) - (b.id ?? 0);
 	});
 	const allTiles = chunks.flat();
+	const allTileIndex = new Map(
+		allTiles.map(function indexTile(tile) {
+			return [pathNodeKey(tile.x, tile.y, tile.baseZ), tile] as const;
+		}),
+	);
 	for (const member of orderedMembers) {
 		if (0 === remaining.length) {
 			break;
 		}
 		const source = nearestTileNode(member, allTiles);
-		const distances = source ? graphDistancesFrom(allTiles, source) : undefined;
+		const distances = source ? graphDistancesFrom(allTileIndex, source) : undefined;
 		let bestRemainingIndex = 0;
 		let bestScore = Number.POSITIVE_INFINITY;
 		for (let i = 0; i < remaining.length; i++) {
@@ -1097,17 +1131,39 @@ const isStandingInChunk = function isStandingInChunk(
 // as a ride entrance/exit or a bench), so the nearest actually-placeable
 // tile is used as the teleport target instead; the patrol area itself still
 // covers the full chunk regardless.
-const assignConsecutiveAreas = function assignConsecutiveAreas(
-	members: Staff[],
-	orderedTiles: PathTileInfo[],
-	onComplete: () => void,
-): void {
+const assignConsecutiveAreas = function assignConsecutiveAreas(options: {
+	members: Staff[];
+	orderedTiles: PathTileInfo[];
+	tilesPerStaff: number;
+	onComplete: () => void;
+}): void {
+	const { members, orderedTiles, tilesPerStaff, onComplete } = options;
 	if (0 === members.length) {
 		onComplete();
 		return;
 	}
-	const chunks = chunkTilesForStaffCount(orderedTiles, members.length);
-	const tasks = matchStaffToAreas(members, chunks);
+	const components = groupPathComponents(orderedTiles, true);
+	const desiredTotal = components.reduce(function sumDesired(total, component) {
+		return total + computeNeeded(pathWorkTileCount(component), tilesPerStaff);
+	}, 0);
+	let tasks: StaffAreaAssignment[] = [];
+	if (desiredTotal === members.length) {
+		let memberIndex = 0;
+		for (const component of components) {
+			const count = computeNeeded(pathWorkTileCount(component), tilesPerStaff);
+			if (0 < count) {
+				const componentMembers = members.slice(memberIndex, memberIndex + count);
+				const chunks = chunkTilesForStaffCount(component, count);
+				tasks.push(...matchStaffToAreas(componentMembers, chunks));
+				memberIndex += count;
+			}
+		}
+	} else {
+		// Preserve best-effort coverage while an external roster edit or a failed
+		// hire/fire means the actual roster no longer matches Needed.
+		const chunks = chunkTilesForStaffCount(orderedTiles, members.length);
+		tasks = matchStaffToAreas(members, chunks);
+	}
 	const assignedMembers = new Set(
 		tasks.map(function assignedMember(t) {
 			return t.member;
@@ -1248,6 +1304,7 @@ export const decideAreaAction = function decideAreaAction(options: {
 	maxSize: number;
 	connect?: (areaNode: AreaNode, newNode: AreaNode, areaIndex: number) => boolean;
 	index?: AreaDecisionIndex;
+	areaSizes?: number[];
 }): AreaDecision {
 	const { areas, newNode, maxSize, connect } = options;
 	const index = options.index ?? createAreaDecisionIndex(areas);
@@ -1274,10 +1331,11 @@ export const decideAreaAction = function decideAreaAction(options: {
 				for (const baseZ of entry.baseZs) {
 					const areaNode: AreaNode = { x: neighbourX, y: neighbourY, baseZ: baseZ };
 					if (!connect || connect(areaNode, newNode, entry.areaIndex)) {
-						if (areas[entry.areaIndex].length < maxSize) {
+						const areaSize = options.areaSizes?.[entry.areaIndex] ?? areas[entry.areaIndex].length;
+						if (areaSize < maxSize) {
 							return { action: "enlarge", areaIndex: entry.areaIndex };
 						}
-						return { action: "hire" };
+						// A full neighbour must not hide a later under-cap one.
 					}
 				}
 			}
@@ -1478,12 +1536,31 @@ const assignEntertainerAreas = function assignEntertainerAreas(options: {
 		onComplete();
 		return;
 	}
-	const areaCount = Math.max(1, Math.ceil(members.length / perArea));
-	const chunks = chunkTilesForStaffCount(orderedTiles, areaCount);
+	const components = groupPathComponents(orderedTiles, true);
+	const tilesPerStaff = entertainersTilesPerStaffStore.get();
+	const desiredTotal = components.reduce(function sumDesired(total, component) {
+		return total + computeNeeded(pathWorkTileCount(component), tilesPerStaff) * perArea;
+	}, 0);
 	const chunkSlots: PathTileInfo[][] = [];
-	for (const chunk of chunks) {
-		for (let p = 0; p < perArea && chunkSlots.length < members.length; p++) {
-			chunkSlots.push(chunk);
+	if (desiredTotal === members.length) {
+		for (const component of components) {
+			const areaCount = computeNeeded(pathWorkTileCount(component), tilesPerStaff);
+			if (0 < areaCount) {
+				const chunks = chunkTilesForStaffCount(component, areaCount);
+				for (const chunk of chunks) {
+					for (let p = 0; p < perArea; p++) {
+						chunkSlots.push(chunk);
+					}
+				}
+			}
+		}
+	} else {
+		const areaCount = Math.max(1, Math.ceil(members.length / perArea));
+		const chunks = chunkTilesForStaffCount(orderedTiles, areaCount);
+		for (const chunk of chunks) {
+			for (let p = 0; p < perArea && chunkSlots.length < members.length; p++) {
+				chunkSlots.push(chunk);
+			}
 		}
 	}
 	const tasks = matchStaffToAreas(members, chunkSlots).map(function toEntertainerTask(assignment) {
@@ -1964,22 +2041,28 @@ export const assignHandymenGuardsEntertainers = function assignHandymenGuardsEnt
 				}
 			};
 			setStatus(t("status.assigningHandymen"));
-			assignConsecutiveAreas(getHandymenByPurpose("cleanup"), lastAllPathTiles, done);
+			assignConsecutiveAreas({
+				members: getHandymenByPurpose("cleanup"),
+				orderedTiles: lastAllPathTiles,
+				tilesPerStaff: handymenTilesPerStaffStore.get(),
+				onComplete: done,
+			});
 			assignGardeningAreas(getHandymenByPurpose("gardening"), done);
 		},
 		function assignGuardsStep() {
 			if (guardsEnabledStore.get()) {
 				setStatus(t("status.assigningGuards"));
-				assignConsecutiveAreas(
-					getStaffByType("security"),
-					lastAllPathTiles.filter(function isNotQueue(t) {
+				assignConsecutiveAreas({
+					members: getStaffByType("security"),
+					orderedTiles: lastAllPathTiles.filter(function isNotQueue(t) {
 						return !t.isQueue;
 					}),
-					function onGuardsAssigned() {
+					tilesPerStaff: guardsTilesPerStaffStore.get(),
+					onComplete: function onGuardsAssigned() {
 						setProgress(PROGRESS_GUARDS_DONE);
 						next();
 					},
-				);
+				});
 			} else {
 				setProgress(PROGRESS_GUARDS_DONE);
 				next();

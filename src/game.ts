@@ -57,6 +57,7 @@ export interface GameContext {
 	clearTimeout(handle: number): void;
 	executeAction(action: string, args: object, callback: (result: GameActionResult) => void): void;
 	subscribe(hook: "action.execute", callback: (event: GameActionEventArgs) => void): IDisposable;
+	subscribe(hook: "map.changed", callback: () => void): IDisposable;
 	getSetting<T>(key: string, fallback: T): T;
 	setSetting(key: string, value: unknown): void;
 }
@@ -82,7 +83,10 @@ const realGameContext: GameContext = {
 		}
 		context.executeAction(action, args, callback);
 	},
-	subscribe(hook: "action.execute", callback: (event: GameActionEventArgs) => void): IDisposable {
+	subscribe(
+		hook: "action.execute" | "map.changed",
+		callback: ((event: GameActionEventArgs) => void) | (() => void),
+	): IDisposable {
 		return context.subscribe(hook, callback);
 	},
 	getSetting<T>(key: string, fallback: T): T {

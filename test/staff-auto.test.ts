@@ -382,6 +382,37 @@ describe("auto mechanics for adjacent ride exits", () => {
 		// mechanic hire was issued.
 	});
 
+	it("does not double-hire when callbacks are delayed across adjacent path tiles", () => {
+		mechanicsEnabledStore.set(true);
+		const staff: Staff[] = [];
+		ctx.deferActions = true;
+		ctx.onStaffHire = function onStaffHire(args) {
+			const id = 600 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "mechanic", (args.staffOrders as number) ?? 0));
+			return id;
+		};
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ "2,2": pathTile(), "3,2": pathTile() },
+				{
+					rides: [
+						fakeRide("ride", [{ exit: { x: 1 * 32, y: 2 * 32, z: 16, direction: 0 } as never }]),
+					],
+					staff: staff,
+				},
+			),
+		);
+		handlePlacedPathTile(2, 2, false);
+		handlePlacedPathTile(3, 2, false);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+		ctx.runAllActionCallbacks();
+		ctx.deferActions = false;
+		ctx.runAllActionCallbacks();
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+	});
+
 	it("does not hire when mechanics are disabled", () => {
 		mechanicsEnabledStore.set(false);
 		setGameMap(

@@ -577,6 +577,23 @@ describe("decideAreaAction", () => {
 			}),
 		).toEqual({ action: "hire" });
 	});
+	it("keeps looking for an under-cap area after an adjacent full area", () => {
+		const areas = [areaNodes([2, 0, 8], [1, 0, 8]), areaNodes([0, 1, 8])];
+		expect(
+			decideAreaAction({ areas: areas, newNode: { x: 0, y: 0, baseZ: 8 }, maxSize: 2 }),
+		).toEqual({ action: "enlarge", areaIndex: 1 });
+	});
+	it("uses distinct tile counts for the cap when an area has stacked levels", () => {
+		const areas = [areaNodes([1, 0, 8], [1, 0, 24])];
+		expect(
+			decideAreaAction({
+				areas: areas,
+				newNode: { x: 0, y: 0, baseZ: 8 },
+				maxSize: 2,
+				areaSizes: [1],
+			}),
+		).toEqual({ action: "enlarge", areaIndex: 0 });
+	});
 	it("checks the cap of the adjacent area, not of the first area", () => {
 		// Area 0 is far away and full; area 1 is the adjacent one and under the cap.
 		const areas = [areaNodes([9, 9, 8], [9, 8, 8]), areaNodes([1, 0, 8])];

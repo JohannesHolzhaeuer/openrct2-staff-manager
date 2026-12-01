@@ -4,12 +4,10 @@ import {
 	type AreaNode,
 	HANDYMAN_ORDERS_CLEANUP,
 	HANDYMAN_ORDERS_GARDENING,
-	MECHANIC_ORDERS_DEFAULT,
 	STAFF_TYPE_ID_ENTERTAINER,
 	STAFF_TYPE_ID_HANDYMAN,
-	STAFF_TYPE_ID_MECHANIC,
 	STAFF_TYPE_ID_SECURITY,
-	canTeleportMechanic,
+	adjustAndAssignAutoMechanics,
 	createAreaDecisionIndex,
 	decideAreaAction,
 	findNearestPathInOrderedTiles,
@@ -17,7 +15,6 @@ import {
 	getStaffByType,
 	hireStaff,
 	indexAreaNodeForDecision,
-	isExitAlreadyAssigned,
 	isPeepPlaceableTile,
 	refreshHiredAndAssignedStaffCounts,
 	teleportStaffToTile,
@@ -80,9 +77,9 @@ interface AutoArea {
 	// glued onto a ground-level area (or vice versa).
 	nodeKeys: Set<string>;
 	// World coordinates of every distinct x/y tile in this area (for
-	// patrolArea.add). The engine's patrol area is x/y-only, so one coordinate
-	// per tile covers every level the area has there.
+	// patrolArea.add), plus its O(1) membership index.
 	coords: CoordsXY[];
+	coordKeys: Set<string>;
 }
 
 interface AutoGroup {
@@ -154,6 +151,8 @@ const autoHireForPurpose = new Map<string, boolean>();
 const autoHireQueues = new Map<string, PendingAutoHire[]>();
 let autoGeneration = 0;
 let nextZoneId = 1;
+let mechanicReconcileRunning = false;
+let mechanicReconcileDirty = false;
 
 // Invalidates the in-memory view whenever the live roster/areas may have been
 // rebuilt outside auto mode. Outstanding callbacks carry the old generation and
@@ -164,6 +163,8 @@ export const resetAutoAreas = function resetAutoAreas(): void {
 	autoDecisionIndexes.clear();
 	autoHireForPurpose.clear();
 	autoHireQueues.clear();
+	mechanicReconcileRunning = false;
+	mechanicReconcileDirty = false;
 };
 
 // The roster members that belong to this group. For the handyman groups only
@@ -297,6 +298,11 @@ const autoAreas = function autoAreas(group: AutoGroup): AutoArea[] {
 				nodes: [...nodeKeys].map(keyToNode),
 				nodeKeys: nodeKeys,
 				coords: coords,
+				coordKeys: new Set(
+					coords.map(function coordKey(coord) {
+						return `${worldToTileX(coord.x)},${worldToTileX(coord.y)}`;
+					}),
+				),
 			});
 		}
 		autoAreasByPurpose.set(group.purpose, list);
@@ -335,10 +341,8 @@ const addNodeToArea = function addNodeToArea(area: AutoArea, node: AreaNode): bo
 	// The engine's patrol area is x/y-only, so only add the coordinate when
 	// this is the first level of the tile the area gains.
 	const tileKeyOfNode = `${node.x},${node.y}`;
-	const hasTile = area.coords.some(function sameTile(c) {
-		return tileKeyOfNode === `${worldToTileX(c.x)},${worldToTileX(c.y)}`;
-	});
-	if (!hasTile) {
+	if (!area.coordKeys.has(tileKeyOfNode)) {
+		area.coordKeys.add(tileKeyOfNode);
 		area.coords.push({ x: node.x * 32, y: node.y * 32 });
 	}
 	return true;
@@ -388,6 +392,10 @@ const handleTileForGroup = function handleTileForGroup(
 		return a.nodes;
 	});
 	const decisionIndex = autoDecisionIndex(group);
+	const areaSizes = areas.map(function coordinateCount(area) {
+		return area.coords.length;
+	});
+	const changedAreaIndices = new Set<number>();
 	let hired = false;
 	let enlarged = false;
 	for (const baseZ of levels) {
@@ -398,10 +406,13 @@ const handleTileForGroup = function handleTileForGroup(
 			maxSize: group.getMaxSize(),
 			connect: group.connect,
 			index: decisionIndex,
+			areaSizes: areaSizes,
 		});
 		if ("covered" !== decision.action) {
 			if ("enlarge" === decision.action) {
-				autoAddNodeToZone(group, decision.areaIndex, newNode);
+				for (const index of autoAddNodeToZone(group, decision.areaIndex, newNode)) {
+					changedAreaIndices.add(index);
+				}
 				enlarged = true;
 			} else {
 				const zoneId = `new-${nextZoneId++}`;
@@ -414,6 +425,7 @@ const handleTileForGroup = function handleTileForGroup(
 						nodes: [newNode],
 						nodeKeys: new Set([pathNodeKey(tx, ty, baseZ)]),
 						coords: [{ x: tx * 32, y: ty * 32 }],
+						coordKeys: new Set([`${tx},${ty}`]),
 					};
 					areas.push(area);
 					nodeAreas.push(area.nodes);
@@ -425,13 +437,18 @@ const handleTileForGroup = function handleTileForGroup(
 		}
 	}
 	if (enlarged) {
-		applyAutoAreasToLive(group);
+		applyAutoAreasToLive(group, changedAreaIndices);
 	}
 	return hired;
 };
 
-const applyAutoAreasToLive = function applyAutoAreasToLive(group: AutoGroup): void {
-	for (const area of autoAreas(group)) {
+const applyAutoAreasToLive = function applyAutoAreasToLive(
+	group: AutoGroup,
+	changedIndices: Iterable<number>,
+): void {
+	const areas = autoAreas(group);
+	for (const index of changedIndices) {
+		const area = areas[index];
 		if (area.member) {
 			updatePatrolArea(area.member, area.coords);
 		}
@@ -713,8 +730,24 @@ export const handleBoughtLandTile = function handleBoughtLandTile(tx: number, ty
 	refreshHiredAndAssignedStaffCounts();
 };
 
-// If a ride exit sits on a tile adjacent to the given path tile and no mechanic is
-// assigned there yet, hire+assign a mechanic covering (exit tile + this tile).
+const runMechanicReconciliation = function runMechanicReconciliation(): void {
+	if (mechanicReconcileRunning) {
+		return;
+	}
+	mechanicReconcileRunning = true;
+	mechanicReconcileDirty = false;
+	const generation = autoGeneration;
+	adjustAndAssignAutoMechanics(function onMechanicsReconciled() {
+		if (generation !== autoGeneration) {
+			return;
+		}
+		mechanicReconcileRunning = false;
+		if (mechanicReconcileDirty) {
+			runMechanicReconciliation();
+		}
+	});
+};
+
 const handleMechanicForAdjacentExit = function handleMechanicForAdjacentExit(
 	tx: number,
 	ty: number,
@@ -726,11 +759,8 @@ const handleMechanicForAdjacentExit = function handleMechanicForAdjacentExit(
 		const ex = tx + worldToTileX(offset.x);
 		const ey = ty + worldToTileX(offset.y);
 		if (isRideExitOnTile(ex, ey)) {
-			if (isExitAlreadyAssigned(ex, ey)) {
-				return;
-			}
-			// Hire one mechanic and assign (exit + this path tile).
-			hireAndAssignMechanicForExit({ x: ex, y: ey }, { x: tx, y: ty });
+			mechanicReconcileDirty = true;
+			runMechanicReconciliation();
 			return;
 		}
 	}
@@ -753,38 +783,4 @@ const isRideExitOnTile = function isRideExitOnTile(tx: number, ty: number): bool
 	return false;
 };
 
-// Hires one mechanic and assigns a patrol area covering the exit tile and the given
-// path tile in front of it.
-const hireAndAssignMechanicForExit = function hireAndAssignMechanicForExit(
-	exitTile: CoordsXY,
-	frontTile: CoordsXY,
-): void {
-	hireStaff(
-		{ staffTypeId: STAFF_TYPE_ID_MECHANIC, orders: MECHANIC_ORDERS_DEFAULT, countToHire: 1 },
-		function onMechanicHired(result) {
-			if (!actionSucceeded(result)) {
-				reportAutoError(result);
-				return;
-			}
-			const member = getStaffByType("mechanic").find(function matchingPeep(m) {
-				return m.id === result.peep;
-			});
-			if (!member) {
-				reportAutoError({ error: 1, errorTitle: "Could not find newly hired mechanic" });
-				return;
-			}
-			member.patrolArea.add([
-				{ x: exitTile.x * 32, y: exitTile.y * 32 },
-				{ x: frontTile.x * 32, y: frontTile.y * 32 },
-			]);
-			if (canTeleportMechanic(member)) {
-				teleportStaffToTile(member, {
-					x: frontTile.x,
-					y: frontTile.y,
-					z: footpathBaseZAt(frontTile.x, frontTile.y),
-				});
-			}
-			refreshHiredAndAssignedStaffCounts();
-		},
-	);
-};
+// Mechanic reconciliations are shared with the orchestration layer above.

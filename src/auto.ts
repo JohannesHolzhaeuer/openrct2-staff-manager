@@ -3,6 +3,7 @@ import {
 	adjustStaffCounts,
 	assignStaff,
 	isPluginStaffActionInFlight,
+	resetTeleports,
 } from "./staff";
 import {
 	autoEnabledStore,
@@ -24,8 +25,16 @@ import {
 	isAutoHireInFlight,
 	resetAutoAreas,
 } from "./staff-auto";
-import { hasNonGhostFootpathElements, isQueueTile, scanFootpathNetwork, worldToTile } from "./scan";
+import {
+	hasNonGhostFootpathElements,
+	isQueueTile,
+	resetScanResults,
+	scanFootpathNetwork,
+	worldToTile,
+} from "./scan";
+import { DEFAULT_AUTO_ENABLED } from "./config";
 import { gameContext } from "./game";
+import { reloadStaffSettings } from "./settings";
 import { t } from "./i18n";
 
 // The storage key backing the persisted auto flag.
@@ -65,7 +74,9 @@ const RECONCILE_ACTIONS = new Set<string>([
 ]);
 
 let actionSubscription: IDisposable | undefined = undefined;
+let mapChangeSubscription: IDisposable | undefined = undefined;
 let settingsSubscribed = false;
+let settingsUnsubscribes: (() => void)[] = [];
 let pendingTimer: number | undefined = undefined;
 let workTimer: number | undefined = undefined;
 let pendingTiles: PendingTile[] = [];
@@ -336,16 +347,52 @@ const subscribeToSettings = function subscribeToSettings(): void {
 		mechanicsEnabledStore,
 	];
 	for (const store of stores) {
-		store.subscribe(function onSettingChanged() {
-			if (autoEnabledStore.get()) {
-				resetAutoAreas();
-				requestReconciliation();
-			}
-		});
+		settingsUnsubscribes.push(
+			store.subscribe(function onSettingChanged() {
+				if (autoEnabledStore.get()) {
+					resetAutoAreas();
+					requestReconciliation();
+				}
+			}),
+		);
+	}
+};
+
+// Test seam only: dispose subscriptions tied to a fake context before replacing it.
+export const resetAutoForTests = function resetAutoForTests(): void {
+	mapChangeSubscription?.dispose();
+	mapChangeSubscription = undefined;
+	settingsSubscribed = false;
+	for (const unsubscribe of settingsUnsubscribes) {
+		unsubscribe();
+	}
+	settingsUnsubscribes = [];
+};
+
+const onMapChanged = function onMapChanged(): void {
+	generation++;
+	pendingTimer = clearTimer(pendingTimer);
+	workTimer = clearTimer(workTimer);
+	pendingTiles = [];
+	needsReconcile = false;
+	ghostPreviewTiles.clear();
+	isWorking = false;
+	resetAutoAreas();
+	resetTeleports();
+	resetScanResults();
+	reloadStaffSettings();
+	setAutoEnabled(gameContext().getSetting(AUTO_STORAGE_KEY, DEFAULT_AUTO_ENABLED));
+	if (autoEnabledStore.get()) {
+		requestReconciliation();
+	} else {
+		scanFootpathNetwork();
 	}
 };
 
 export const initAuto = function initAuto(): void {
+	if (mapChangeSubscription === undefined) {
+		mapChangeSubscription = gameContext().subscribe("map.changed", onMapChanged);
+	}
 	subscribeToSettings();
 	if (autoEnabledStore.get() && undefined === actionSubscription) {
 		actionSubscription = gameContext().subscribe("action.execute", onAction);

@@ -1,3 +1,4 @@
+import { hydrateStaffSettings } from "./settings";
 import { initAuto } from "./auto";
 import { openWindow } from "./ui";
 
@@ -7,6 +8,7 @@ const main = function main(): void {
 			openWindow();
 		});
 	}
+	hydrateStaffSettings();
 	initAuto();
 };
 

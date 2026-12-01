@@ -256,6 +256,9 @@ off is always possible and cancels queued work.
 
 - **Incremental first.** Growth processes only affected tiles; reconciliation is debounced and
   chunked across ticks. Path nodes, garden columns and staff actions each have per-tick limits.
+- **Clean park-load lifecycle.** Persisted settings load before auto subscriptions. On `map.changed`,
+  cached areas, scans, subscriptions, and teleport state are reset before the new park is scanned or
+  reconciled, so old staff references and delayed callbacks cannot leak across parks.
 - **Mechanic dispatch:** the API does not expose a reliable servicing flag, so “busy” is inferred
   from the mechanic not standing on a footpath tile. Busy mechanics keep updated areas without
   being teleported.

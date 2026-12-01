@@ -59,9 +59,9 @@ import {
 	staffControlsDisabledStore,
 	statusTextStore,
 } from "./store";
-import { findAndReportParkEntrance, scanFootpathNetwork } from "./scan";
 import { hydrateStaffSettings } from "./settings";
 import { resetAutoAreas } from "./staff-auto";
+import { scanFootpathNetwork } from "./scan";
 import { setAutoEnabled } from "./auto";
 import { t } from "./i18n";
 
@@ -986,6 +986,5 @@ export const openWindow = function openWindow(): void {
 	hydrateStaffSettings();
 	staffManagerWindowTemplate().open();
 	refreshHiredAndAssignedStaffCounts();
-	findAndReportParkEntrance();
 	scanFootpathNetwork();
 };

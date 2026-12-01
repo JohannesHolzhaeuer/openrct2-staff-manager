@@ -1,7 +1,12 @@
 import { FakeContext, fakeObjects } from "./fake-context";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { autoEnabledStore, guardsTilesPerStaffStore, statusTextStore } from "../src/store";
-import { initAuto, setAutoEnabled } from "../src/auto";
+import {
+	autoEnabledStore,
+	guardsTilesPerStaffStore,
+	pathTilesCountStore,
+	statusTextStore,
+} from "../src/store";
+import { initAuto, resetAutoForTests, setAutoEnabled } from "../src/auto";
 import {
 	resetGameContext,
 	resetGameMap,
@@ -42,6 +47,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	setAutoEnabled(false);
+	resetAutoForTests();
 	resetAutoAreas();
 	resetGameContext();
 	resetGameMap();
@@ -79,20 +85,39 @@ describe("initAuto", () => {
 	it("subscribes when the persisted flag is already on", () => {
 		autoEnabledStore.set(true);
 		initAuto();
-		expect(ctx.subscriptions).toBe(1);
+		expect(ctx.actionSubscriptions).toBe(1);
+		expect(ctx.mapSubscriptions).toBe(1);
 	});
 
-	it("does not subscribe when the persisted flag is off", () => {
+	it("subscribes only to map changes when auto is off", () => {
 		autoEnabledStore.set(false);
 		initAuto();
-		expect(ctx.subscriptions).toBe(0);
+		expect(ctx.actionSubscriptions).toBe(0);
+		expect(ctx.mapSubscriptions).toBe(1);
 	});
 
 	it("is a no-op when called again while already subscribed", () => {
 		autoEnabledStore.set(true);
 		initAuto();
 		initAuto();
-		expect(ctx.subscriptions).toBe(1);
+		expect(ctx.actionSubscriptions).toBe(1);
+		expect(ctx.mapSubscriptions).toBe(1);
+	});
+
+	it("resets old park state and reconciles with new park settings on map.changed", () => {
+		autoEnabledStore.set(false);
+		initAuto();
+		pathTilesCountStore.set(123);
+		ctx.settings.set("staffManager.autoEnabled.v1", true);
+		ctx.settings.set("staffManager.settings.v2.guardDensity", 37);
+
+		ctx.mapChangedCallback?.();
+		expect(pathTilesCountStore.get()).toBe(0);
+		expect(guardsTilesPerStaffStore.get()).toBe(37);
+		expect(autoEnabledStore.get()).toBe(true);
+		expect(ctx.actionSubscriptions).toBe(1);
+		expect(ctx.mapSubscriptions).toBe(1);
+		expect(ctx.pendingTimers).toBeGreaterThan(0);
 	});
 });
 
