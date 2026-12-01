@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/compare/v0.16.1...v0.17.0) (2026-12-01)
+
+
+### Features
+
+* improve staff management reliability ([ca658dd](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/commit/ca658dd738a9d2e0db7bc0316207e9fde91776a5))
+
 ## [0.16.1](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/compare/v0.16.0...v0.16.1) (2026-11-22)
 
 
