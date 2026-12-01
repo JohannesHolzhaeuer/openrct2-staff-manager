@@ -12,6 +12,7 @@ import {
 	DEFAULT_MECHANICS_ENABLED,
 } from "./config";
 import { type Store, compute, store as flexStore } from "openrct2-flexui";
+import { gameContext } from "./game";
 
 // --- Raw scan-result stores -------------------------------------------------
 // Raw tile/entity counts produced by the scan functions. Needed staff counts
@@ -19,6 +20,9 @@ import { type Store, compute, store as flexStore } from "openrct2-flexui";
 // whenever a scan re-runs or a "tiles per staff"-style spinner changes.
 export const pathTilesCountStore = flexStore<number>(0);
 export const queueTilesCountStore = flexStore<number>(0);
+// Connected-component work sizes for path+queue and plain-path networks.
+export const cleanupAreaSizesStore = flexStore<number[]>([]);
+export const plainPathAreaSizesStore = flexStore<number[]>([]);
 export const gardenTilesCountStore = flexStore<number>(0);
 // Tile counts of each disconnected gardening area (connected component), so
 // the needed-gardener count can guarantee at least one gardener per
@@ -66,6 +70,7 @@ export const mechanicsAssignedStore = flexStore<number>(0);
 // Whether the tile counts have been calculated yet. Until this is true, all
 // spinners and stat text within the staff group boxes are disabled.
 export const tilesCalculatedStore = flexStore<boolean>(false);
+export const scanInProgressStore = flexStore<boolean>(false);
 export const staffControlsDisabledStore = compute(
 	tilesCalculatedStore,
 	function staffControlsDisabled(calculated) {
@@ -93,12 +98,17 @@ export const progressStore = flexStore<number>(0);
 // player can't start auto mode before they've done an initial manual pass.
 export const hasRanAdjustAndAssignStore = flexStore<boolean>(false);
 
-// Whether automatic adjust+assign is enabled. Persisted in context.sharedStorage
-// (key "staffManager.autoEnabled") via the auto.ts module, so it survives across
-// game/plugin launches. Loaded at startup from the saved value.
+export const AUTO_STORAGE_KEY = "staffManager.autoEnabled.v1";
+
+// Whether automatic adjust+assign is enabled, persisted per park through the
+// game context adapter. Loaded at startup from the saved value.
 const initialAutoEnabled = function initialAutoEnabled(): boolean {
 	if ("undefined" !== typeof context) {
-		return context.sharedStorage.get("staffManager.autoEnabled.v1", DEFAULT_AUTO_ENABLED);
+		try {
+			return gameContext().getSetting(AUTO_STORAGE_KEY, DEFAULT_AUTO_ENABLED);
+		} catch {
+			return DEFAULT_AUTO_ENABLED;
+		}
 	}
 	return DEFAULT_AUTO_ENABLED;
 };
@@ -132,6 +142,22 @@ export const computeNeeded = function computeNeeded(
 	return Math.ceil(totalTiles / tilesPerStaff);
 };
 
+// Rounding per component guarantees coverage of every disconnected pocket.
+// The total fallback also keeps isolated callers/tests that only publish a raw
+// tile count backwards-compatible.
+export const computeNeededForAreas = function computeNeededForAreas(
+	areaSizes: number[],
+	totalTiles: number,
+	tilesPerStaff: number,
+): number {
+	if (0 === areaSizes.length) {
+		return computeNeeded(totalTiles, tilesPerStaff);
+	}
+	return areaSizes.reduce(function sumNeeded(sum, size) {
+		return sum + computeNeeded(size, tilesPerStaff);
+	}, 0);
+};
+
 // Handymen are needed both to clean up the path/queue network (Cleanup) and
 // to mow/water the park's garden tiles (Gardening). These are tracked as
 // separate needed counts (used when hiring/firing specialised handymen) and
@@ -143,15 +169,19 @@ const handymenCleanupTilesStore = compute(
 		return path + queue;
 	},
 );
-export const handymenCleanupNeededStore = compute(
+const handymenCleanupBaseNeededStore = compute(
 	handymenCleanupTilesStore,
+	cleanupAreaSizesStore,
 	handymenTilesPerStaffStore,
+	function handymenCleanupBaseNeeded(tiles: number, areas: number[], tilesPerStaff: number) {
+		return computeNeededForAreas(areas, tiles, tilesPerStaff);
+	},
+);
+export const handymenCleanupNeededStore = compute(
+	handymenCleanupBaseNeededStore,
 	handymenEnabledStore,
-	function handymenCleanupNeeded(tiles: number, tilesPerStaff: number, enabled: boolean) {
-		if (!enabled) {
-			return 0;
-		}
-		return computeNeeded(tiles, tilesPerStaff);
+	function handymenCleanupNeeded(needed: number, enabled: boolean) {
+		return enabled ? needed : 0;
 	},
 );
 export const handymenGardeningNeededStore = compute(
@@ -183,15 +213,19 @@ export const handymenNeededStore = compute(
 );
 
 // Guards only patrol plain pathway tiles, not queue tiles.
-export const guardsNeededStore = compute(
+const guardsBaseNeededStore = compute(
 	pathTilesCountStore,
+	plainPathAreaSizesStore,
 	guardsTilesPerStaffStore,
+	function guardsBaseNeeded(path: number, areas: number[], tilesPerStaff: number) {
+		return computeNeededForAreas(areas, path, tilesPerStaff);
+	},
+);
+export const guardsNeededStore = compute(
+	guardsBaseNeededStore,
 	guardsEnabledStore,
-	function guardsNeeded(path: number, tilesPerStaff: number, enabled: boolean) {
-		if (!enabled) {
-			return 0;
-		}
-		return computeNeeded(path, tilesPerStaff);
+	function guardsNeeded(needed: number, enabled: boolean) {
+		return enabled ? needed : 0;
 	},
 );
 
@@ -208,12 +242,31 @@ const entertainersTilesStore = compute(
 		return path;
 	},
 );
-const entertainersNeededBaseStore = compute(
+const entertainersAreaSizesStore = compute(
+	entertainersIncludeQueueStore,
+	cleanupAreaSizesStore,
+	plainPathAreaSizesStore,
+	function selectEntertainerAreas(
+		includeQueue: boolean,
+		withQueues: number[],
+		withoutQueues: number[],
+	) {
+		return includeQueue ? withQueues : withoutQueues;
+	},
+);
+const entertainersAreaStaffNeededStore = compute(
 	entertainersTilesStore,
+	entertainersAreaSizesStore,
 	entertainersTilesPerStaffStore,
+	function entertainersAreaStaffNeeded(tiles: number, areas: number[], tilesPerStaff: number) {
+		return computeNeededForAreas(areas, tiles, tilesPerStaff);
+	},
+);
+const entertainersNeededBaseStore = compute(
+	entertainersAreaStaffNeededStore,
 	entertainersPerAreaStore,
-	function entertainersNeededBase(tiles: number, tilesPerStaff: number, perArea: number) {
-		return computeNeeded(tiles, tilesPerStaff) * Math.max(perArea, 0);
+	function entertainersNeededBase(perComponent: number, perArea: number) {
+		return perComponent * Math.max(perArea, 0);
 	},
 );
 export const entertainersNeededStore = compute(

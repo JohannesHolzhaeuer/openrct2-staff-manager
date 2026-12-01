@@ -5,9 +5,11 @@ import {
 	getHandymenByPurpose,
 	getStaffByType,
 	isPeepPlaceableTile,
+	matchStaffToAreas,
+	updatePatrolArea,
 } from "../src/staff";
 import { afterEach, describe, expect, it } from "vitest";
-import { fakeMap, fakeStaff } from "./fake-map";
+import { fakeMap, fakeStaff, fakeStaffWithPatrol } from "./fake-map";
 import { resetGameMap, setGameMap } from "../src/game";
 import type { PathTileInfo } from "../src/scan";
 
@@ -159,5 +161,37 @@ describe("findNearestPathInOrderedTiles", () => {
 			),
 		);
 		expect(findNearestPathInOrderedTiles([pathTile(1, 1)], 0, 0)).toBeUndefined();
+	});
+});
+
+describe("stable area assignment", () => {
+	it("matches each member to its closest available graph area", () => {
+		const first = fakeStaff(1, "handyman");
+		const second = fakeStaff(2, "handyman");
+		first.x = 1 * 32;
+		first.y = 32;
+		first.z = 160;
+		second.x = 8 * 32;
+		second.y = 32;
+		second.z = 160;
+		const left = [pathTile(1, 1)];
+		const right = [pathTile(8, 1)];
+		const assignments = matchStaffToAreas([second, first], [left, right]);
+		expect(assignments.find((a) => a.member === first)?.chunk).toBe(left);
+		expect(assignments.find((a) => a.member === second)?.chunk).toBe(right);
+	});
+
+	it("applies only patrol diffs and is idempotent", () => {
+		const member = fakeStaffWithPatrol(1, "handyman", 0, [
+			{ x: 32, y: 32 },
+			{ x: 64, y: 32 },
+		]);
+		const desired = [
+			{ x: 64, y: 32 },
+			{ x: 96, y: 32 },
+		];
+		updatePatrolArea(member, desired);
+		updatePatrolArea(member, desired);
+		expect(member.patrolArea.tiles).toEqual(desired);
 	});
 });

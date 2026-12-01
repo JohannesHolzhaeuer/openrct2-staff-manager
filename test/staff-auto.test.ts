@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	entertainersEnabledStore,
 	entertainersIncludeQueueStore,
+	entertainersPerAreaStore,
+	entertainersTilesPerStaffStore,
 	guardsEnabledStore,
 	guardsTilesPerStaffStore,
 	handymenEnabledStore,
@@ -54,6 +56,8 @@ beforeEach(() => {
 	guardsEnabledStore.set(false);
 	entertainersEnabledStore.set(false);
 	entertainersIncludeQueueStore.set(true);
+	entertainersPerAreaStore.set(1);
+	entertainersTilesPerStaffStore.set(2);
 	mechanicsEnabledStore.set(false);
 	handymenTilesPerStaffStore.set(2);
 	handymenMowerTilesPerStaffStore.set(2);
@@ -271,10 +275,9 @@ describe("handleBoughtLandTile", () => {
 		// Simulate the game actually adding the hired handyman to the roster, so
 		// queueAutoHire's post-hire member lookup finds it and issues a teleport.
 		ctx.onStaffHire = function onStaffHire(args) {
-			staff.push(
-				fakeStaffWithPatrol(99 + staff.length, "handyman", (args.staffOrders as number) ?? 0),
-			);
-			return 100;
+			const id = 99 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "handyman", (args.staffOrders as number) ?? 0));
+			return id;
 		};
 		setGameMap(
 			fakeMap(
@@ -291,23 +294,25 @@ describe("handleBoughtLandTile", () => {
 						surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
 						footpaths: [{ baseZ: 16 }],
 					},
+					"2,4": {
+						surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true },
+					},
 				},
 				{ staff: staff as unknown as Staff[] },
 			),
 		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
 		handleBoughtLandTile(2, 2);
 		ctx.runAllTimers();
-		// A gardener is hired; even though the placement fallback cannot find a
-		// non-obstructed tile within the single-tile area, a pickup+place at the
-		// garden tile's surface height is still issued (proving the
-		// obstructed-tile fallback path ran rather than skipping the teleport).
+		// The obstructed garden tile is skipped for the nearest plain path connector.
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
 		const drop = ctx.actionsOfType("peeppickup").filter((a) => 2 === a.args.type);
 		expect(drop.length).toBeGreaterThan(0);
 		const lastDrop = drop[drop.length - 1];
 		expect([lastDrop.args.x, lastDrop.args.y, lastDrop.args.z]).toEqual([
 			2 * 32 + 16,
-			2 * 32 + 16,
+			3 * 32 + 16,
 			0,
 		]);
 	});
@@ -316,10 +321,9 @@ describe("handleBoughtLandTile", () => {
 		handymenEnabledStore.set(true);
 		const staff = [] as Staff[];
 		ctx.onStaffHire = function onStaffHire(args) {
-			staff.push(
-				fakeStaffWithPatrol(200 + staff.length, "handyman", (args.staffOrders as number) ?? 0),
-			);
-			return 200;
+			const id = 200 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "handyman", (args.staffOrders as number) ?? 0));
+			return id;
 		};
 		setGameMap(
 			fakeMap(
@@ -346,6 +350,63 @@ describe("handleBoughtLandTile", () => {
 			2 * 32 + 16,
 			10,
 		]);
+	});
+});
+
+describe("automatic gardening constraints", () => {
+	it("does not merge newly bought garden land across a park fence", () => {
+		handymenEnabledStore.set(true);
+		const staff = [
+			fakeStaffWithPatrol(1, "handyman", HANDYMAN_ORDERS_GARDENING, [{ x: 64, y: 64 }]),
+		];
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"2,2": {
+						surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true, parkFences: 0x1 },
+					},
+					"2,3": {
+						surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true, parkFences: 0x4 },
+					},
+				},
+				{ staff: staff },
+			),
+		);
+		handleBoughtLandTile(2, 3);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+	});
+
+	it("never uses a queue-only fallback for a gardening teleport", () => {
+		handymenEnabledStore.set(true);
+		const staff: Staff[] = [];
+		ctx.onStaffHire = function onStaffHire(args) {
+			const id = 700 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "handyman", (args.staffOrders as number) ?? 0));
+			return id;
+		};
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"2,2": {
+						surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true },
+						others: ["small_scenery"],
+					},
+					"2,3": {
+						surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16, isQueue: true }],
+					},
+				},
+				{ staff: staff },
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		handleBoughtLandTile(2, 2);
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+		expect(ctx.actionsOfType("peeppickup")).toHaveLength(0);
 	});
 });
 
@@ -378,6 +439,37 @@ describe("auto mechanics for adjacent ride exits", () => {
 		// staffhire action doesn't add staff to the roster, so the patrol-area
 		// assignment has no member to attach to here; what matters is that the
 		// mechanic hire was issued.
+	});
+
+	it("does not double-hire when callbacks are delayed across adjacent path tiles", () => {
+		mechanicsEnabledStore.set(true);
+		const staff: Staff[] = [];
+		ctx.deferActions = true;
+		ctx.onStaffHire = function onStaffHire(args) {
+			const id = 600 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "mechanic", (args.staffOrders as number) ?? 0));
+			return id;
+		};
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ "2,2": pathTile(), "3,2": pathTile() },
+				{
+					rides: [
+						fakeRide("ride", [{ exit: { x: 1 * 32, y: 2 * 32, z: 16, direction: 0 } as never }]),
+					],
+					staff: staff,
+				},
+			),
+		);
+		handlePlacedPathTile(2, 2, false);
+		handlePlacedPathTile(3, 2, false);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+		ctx.runAllActionCallbacks();
+		ctx.deferActions = false;
+		ctx.runAllActionCallbacks();
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
 	});
 
 	it("does not hire when mechanics are disabled", () => {
@@ -586,5 +678,99 @@ describe("stacked footpaths: a bridge over a ground path", () => {
 		const bridgeTiles = coveredTiles(staff[1].patrolArea.tiles);
 		expect(bridgeTiles.has("4,2")).toBe(true);
 		expect(bridgeTiles.has("1,2")).toBe(false);
+	});
+});
+
+describe("automatic hire lifecycle", () => {
+	it("drains every queued area when action callbacks are delayed", () => {
+		handymenEnabledStore.set(true);
+		const staff: Staff[] = [];
+		ctx.deferActions = true;
+		ctx.onStaffHire = function onStaffHire(args) {
+			const id = 300 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "handyman", (args.staffOrders as number) ?? 0));
+			return id;
+		};
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"1,1": pathTile(),
+					"10,10": pathTile(),
+				},
+				{ staff: staff },
+			),
+		);
+
+		handlePlacedPathTile(1, 1, false);
+		handlePlacedPathTile(10, 10, false);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+		expect(staff).toHaveLength(0);
+
+		ctx.runPendingActionCallbacks();
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(2);
+		ctx.runAllActionCallbacks();
+		ctx.deferActions = false;
+		ctx.runAllActionCallbacks();
+		ctx.runAllTimers();
+
+		expect(staff).toHaveLength(2);
+		expect(staff[0].patrolArea.tiles.length).toBeGreaterThan(0);
+		expect(staff[1].patrolArea.tiles.length).toBeGreaterThan(0);
+	});
+
+	it("does not leave a phantom covered area after a failed hire", () => {
+		handymenEnabledStore.set(true);
+		ctx.actionResult = { error: 1, errorMessage: "Insufficient funds" };
+		setGameMap(fakeMap({ x: 16, y: 16 }, { "1,1": pathTile(), "3,3": pathTile() }, { staff: [] }));
+		handlePlacedPathTile(1, 1, false);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+
+		const staff: Staff[] = [];
+		ctx.actionResult = {};
+		ctx.onStaffHire = function onStaffHire(args) {
+			const id = 400 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "handyman", (args.staffOrders as number) ?? 0));
+			return id;
+		};
+		setGameMap(fakeMap({ x: 16, y: 16 }, { "3,3": pathTile() }, { staff: staff }));
+		handlePlacedPathTile(3, 3, false);
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(2);
+		expect(staff[0].patrolArea.tiles.length).toBeGreaterThan(0);
+	});
+
+	it("does not auto-hire for a zero-density group", () => {
+		handymenEnabledStore.set(true);
+		handymenTilesPerStaffStore.set(0);
+		setGameMap(fakeMap({ x: 16, y: 16 }, { "1,1": pathTile() }, { staff: [] }));
+		handlePlacedPathTile(1, 1, false);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
+	});
+
+	it("hires every configured entertainer slot for a new shared area", () => {
+		entertainersEnabledStore.set(true);
+		entertainersPerAreaStore.set(2);
+		const staff: Staff[] = [];
+		ctx.onStaffHire = function onStaffHire(args) {
+			const id = 500 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "entertainer", (args.staffOrders as number) ?? 0));
+			return id;
+		};
+		setGameMap(fakeMap({ x: 16, y: 16 }, { "1,1": pathTile() }, { staff: staff }));
+		handlePlacedPathTile(1, 1, false);
+		ctx.runAllTimers();
+
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(2);
+		expect(staff).toHaveLength(2);
+		expect(staff[0].patrolArea.tiles).toEqual(staff[1].patrolArea.tiles);
+	});
+
+	it("does not auto-hire entertainers when Staff/Area is zero", () => {
+		entertainersEnabledStore.set(true);
+		entertainersPerAreaStore.set(0);
+		setGameMap(fakeMap({ x: 16, y: 16 }, { "1,1": pathTile() }, { staff: [] }));
+		handlePlacedPathTile(1, 1, false);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
 	});
 });

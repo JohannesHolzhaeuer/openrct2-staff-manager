@@ -106,6 +106,26 @@ describe("adjustStaffCounts", () => {
 		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
 	});
 
+	it("reclassifies existing handymen instead of firing and rehiring for a changed split", () => {
+		const staff = [
+			fakeStaff(1, "handyman", HANDYMAN_ORDERS_CLEANUP),
+			fakeStaff(2, "handyman", HANDYMAN_ORDERS_CLEANUP),
+		];
+		setGameMap(fakeMap({ x: 8, y: 8 }, {}, { staff: staff }));
+		handymenCleanupNeededStore.set(1);
+		handymenGardeningNeededStore.set(1);
+		guardsNeededStore.set(0);
+		entertainersNeededStore.set(0);
+		mechanicsNeededStore.set(0);
+
+		adjustStaffCounts();
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
+		expect(staff[0].orders).toBe(HANDYMAN_ORDERS_CLEANUP);
+		expect(staff[1].orders).toBe(HANDYMAN_ORDERS_GARDENING);
+	});
+
 	it("hires the number of missing handymen of the right purpose", () => {
 		setGameMap(fakeMap({ x: 8, y: 8 }));
 		handymenCleanupNeededStore.set(2);
@@ -344,6 +364,40 @@ describe("assignStaff (manual)", () => {
 		expect(statusTextStore.get().toLowerCase()).toContain("done");
 		// Teleports are issued via the teleport queue (peeppickup actions).
 		expect(ctx.actionsOfType("peeppickup").length).toBeGreaterThan(0);
+	});
+});
+
+describe("component-aware path assignment", () => {
+	it("assigns every component counted by Needed", () => {
+		handymenEnabledStore.set(false);
+		entertainersEnabledStore.set(false);
+		mechanicsEnabledStore.set(false);
+		guardsEnabledStore.set(true);
+		guardsTilesPerStaffStore.set(2);
+		const owned = { baseHeight: 0, surfaceStyle: 99, hasOwnership: true };
+		const tiles: Parameters<typeof fakeMap>[1] = {
+			"0,0": { surface: owned, customElements: [entranceElement()] },
+			"1,0": { surface: owned, footpaths: [{ baseZ: 16 }] },
+			"5,4": { surface: owned, customElements: [entranceElement()] },
+			"5,5": { surface: owned, footpaths: [{ baseZ: 16 }] },
+			"10,9": { surface: owned, customElements: [entranceElement()] },
+		};
+		for (let y = 10; y <= 15; y++) {
+			tiles[`${10},${y}`] = { surface: owned, footpaths: [{ baseZ: 16 }] };
+		}
+		const staff = [1, 2, 3, 4, 5].map((id) => fakeStaff(id, "security"));
+		setGameMap(fakeMap({ x: 16, y: 16 }, tiles, { staff: staff }));
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		expect(guardsNeededStore.get()).toBe(5);
+
+		assignStaff();
+		ctx.runAllTimers();
+		const areas = getStaffAreas("security");
+		expect(areas).toHaveLength(5);
+		expect(areas.every((area) => 0 < area.length)).toBe(true);
+		const covered = new Set(areas.flat().map((tile) => `${tile.x / 32},${tile.y / 32}`));
+		expect(covered.size).toBe(8);
 	});
 });
 

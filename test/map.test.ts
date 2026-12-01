@@ -271,11 +271,11 @@ describe("isValidStationExit", () => {
 });
 
 describe("countRideExits", () => {
-	it("counts only actual rides with valid, in-map exits", () => {
+	it("counts only actual rides with valid, connected exits", () => {
 		setGameMap(
 			fakeMap(
 				{ x: 16, y: 16 },
-				{},
+				{ "1,2": { footpaths: [{ baseZ: 0 }] } },
 				{
 					rides: [
 						fakeRide("ride", [{ exit: { x: 2 * 32, y: 2 * 32, z: 0, direction: 0 } as never }]),

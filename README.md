@@ -27,17 +27,18 @@ each staff member to their **nearest** free zone.
   patrol areas and one is assigned to each staff member.
 - **Nearest‑zone assignment.** Every staff member is matched to the **closest free
   zone** to where they currently stand, minimising walking.
-- **Only relevant paths.** Path counting walks the real footpath graph from the
-  **park entrance** and keeps only tiles on **park‑owned land** — so unusable
-  public streets (e.g. _Bumbly Beach_) are ignored.
+- **Only relevant paths.** Path counting walks the real footpath graph from **every
+  park entrance** (or owned paths when no entrance exists) and keeps only tiles on
+  **park‑owned land** — so unusable public streets (e.g. _Bumbly Beach_) are ignored.
 - **Configurable density.** A spinner sets how many tiles each staff member should
   cover; the stats table shows _Hired · Needed · Difference_ per type.
 - **Handymen split in two.** Handymen are classified by their orders:
   - **Cleanup** handymen patrol the **path and queue** network.
   - **Gardening** handymen water and **mow** the park's grass/scenery tiles,
     with each connected garden area guaranteed at least one gardener.
-- **Staff are placed in their area.** Each assigned staff member is moved into the
-  centre of its area (onto a real, safely‑placeable path/queue tile).
+- **Stable placement.** Staff already in their assigned area stay there; otherwise
+  they move to the nearest safely‑placeable target. Unchanged patrol areas are not
+  cleared/rebuilt, and disconnected path components get independent staffing needs.
 
 ### 🎭 Entertainers — dedicated options
 
@@ -51,9 +52,9 @@ Entertainers have their own controls instead of the generic density spinner:
 
 ### 🔧 Mechanics
 
-- **One mechanic per ride exit.** Each mechanic patrols the exit tile plus the
-  path tile directly in front of it (chosen by checking every cardinal neighbour
-  for an actual footpath, rather than trusting the exit's stored facing direction).
+- **One mechanic per connected ride exit.** Each mechanic patrols the exit tile
+  plus its connected front path, chosen by the engine's `PathNavigator` (preferred
+  facing direction first, then other neighbours). Pathless exits are deferred.
 - **Busy mechanics are protected.** A mechanic currently servicing a ride is never
   teleported or interrupted; they keep their patrol area but finish their job first.
 
@@ -70,8 +71,9 @@ Entertainers have their own controls instead of the generic density spinner:
   configured tiles/staff limit before hiring a new member — no more one hire per
   tile. Gardening handymen are created only for newly bought land with
   mowable/waterable grass that isn't already assigned.
-- **Gated until first run.** The auto toggle is only usable after "Adjust and
-  assign" has been run once.
+- **Safe switching.** Enabling auto requires an initial manual pass; turning it
+  off is always available and cancels pending automatic work. Settings changes,
+  removals and external roster changes trigger a debounced reconciliation.
 
 ### 👥 Hire / Fire
 
@@ -90,8 +92,9 @@ Entertainers have their own controls instead of the generic density spinner:
   stat table. Handymen have separate **Cleanup** and **Gardening** spinners;
   mechanics need no spinner because they are derived from the ride exits.
 - **Adjust and assign** builds every type's patrol areas from the most recently
-  scanned tiles and teleports one staff member to the start of each new area.
-- A **segmented progress bar** with a status line below it reports the current
+  scanned tiles, preserves suitable existing placements, and only moves staff
+  who need to enter a newly assigned area.
+- A **continuous progress bar** with a status line below it reports the current
   stage, e.g. _Adjusting staff count..._, _Assigning guards..._, _Done_.
 - A toggle at the bottom shows **Automatic assignment is ON/OFF** next to a
   red/green indicator.
@@ -162,17 +165,16 @@ official OpenRCT2 plugin API typings and is installed as a dev dependency via `n
 
 ### Tests
 
-Unit tests are written with [Vitest](https://vitest.dev) and cover the
-testable, pure logic in `src/` (they don't touch OpenRCT2's live map/UI).
-They run automatically as part of every build (`npm run build` = lint → test →
-typecheck → bundle → deploy), or alone via `npm run test`.
+Tests use [Vitest](https://vitest.dev), fake game/map/object-manager adapters,
+manual timers, optional delayed actions, and mocked FlexUI windows; they never
+modify a real park. `npm run verify` runs formatting, lint, the coverage-gated
+suite and typechecking; `npm test` runs the suite alone, and `npm run coverage`
+also enforces the project coverage thresholds.
 
-- Tests live in [`test/`](test/). The OpenRCT2 globals that functions read
-  at call time (e.g. `map.size`) are stubbed in `beforeAll`/`afterAll`.
-- Because the bundled plugin runs in QuickJS-NG with no module loader, tests
-  only exercise exported pure helpers (`computeNeeded`, `tileKey`,
-  `isValidStationExit`, `classifyHandyman`, config defaults, …) — they do not
-  load `src/ui.ts` or open a real window.
+- Coverage includes pure helpers, scan/assignment orchestration, auto lifecycle
+  and error paths, delayed hires, overlapping scans, teleports and window setup.
+- The bundled QuickJS-NG plugin needs no runtime module loader; tests import the
+  TypeScript modules directly and inject OpenRCT2 globals through fake adapters.
 
 ## Installation
 
@@ -188,13 +190,12 @@ typecheck → bundle → deploy), or alone via `npm run test`.
 
 1. **Open the window** from the toolbox menu.
 2. For each staff type, tick the **Enabled** checkbox to include it.
-3. Click **Adjust and assign** to hire/fire the right number of each type based
-   on your settings (this is what fills the _Needed_ column) and to build the
-   patrol areas and move staff into them. The progress bar and status line show
-   how far the pass has got.
+3. Wait for the scan, then click **Adjust and assign**. Review the hire/fire/reassignment
+   summary and confirm any pass that would fire staff, including staff in disabled
+   management groups. Progress and action errors are shown below the button.
 4. Tune the per-type spinners (handyman cleanup/gardening density, guard and
-   entertainer tiles/staff, entertainer staff/area, entertainer Queue checkbox)
-   and run it again as your park changes.
+   entertainer tiles/staff, entertainer staff/area, entertainer Queue checkbox).
+   Settings persist with the park; with auto enabled, changes reconcile automatically.
 5. Optionally **enable automatic management** (the _Automatic assignment is
    ON/OFF_ toggle at the bottom of the window) so
    the plugin keeps hiring/firing and assigning staff as you connect new paths or buy new
@@ -237,21 +238,30 @@ Auto mode (the toggle at the bottom of the window) reacts to two kinds of map ed
 - **Newly bought land.** A gardening handyman is created only for newly bought land whose
   tile is actually mowable/waterable grass **and** is not yet assigned to a gardening
   handyman; adjacent garden areas are extended up to the mower-tiles/staff cap first.
+- **Destructive edits and setting changes.** Path/exit removal, ride and relevant terrain/scenery
+  edits, external staff roster changes, and changed density/enabled settings schedule one debounced
+  full reconciliation rather than incorrect incremental additions.
+- **Reliable asynchronous hires.** Each purpose has a FIFO hire queue. The returned staff entity id
+  is used directly, failed hires roll back their pending area, and stale callbacks cannot assign
+  after a manual reset or after auto has been switched off.
 
-Auto mode bases these decisions on a **synchronous in-memory record** of each staff
-type's assigned areas (independent of the async staff-hire/patrol-area game actions),
-which is why a burst of connected tiles extends one area rather than hiring one member per
-tile. It's disabled until "Adjust and assign" has been run once.
+Incremental growth uses a **synchronous in-memory record** of each staff type's assigned areas,
+so a burst of connected tiles extends one area rather than hiring one member per tile. Entertainer
+Staff/Area is applied to every shared auto zone. Enabling requires an initial manual pass; turning
+off is always possible and cancels queued work.
 
 ---
 
 ## Notes & limitations
 
-- **Auto mode never performs full map scans.** It makes incremental, minimal changes only
-  for the tiles you actually place or buy, so it stays cheap during long path drags.
-- **Mechanic dispatch:**
-  dispatched to, so “busy” is inferred from the mechanic not standing on a
-  footpath tile.
+- **Incremental first.** Growth processes only affected tiles; reconciliation is debounced and
+  chunked across ticks. Path nodes, garden columns and staff actions each have per-tick limits.
+- **Clean park-load lifecycle.** Persisted settings load before auto subscriptions. This is a
+  `local` plugin, so OpenRCT2 reloads it per park, creating fresh caches, staff references and timers.
+  Superseded scans also report cancellation so they cannot stall a running reconciliation.
+- **Mechanic dispatch:** the API does not expose a reliable servicing flag, so “busy” is inferred
+  from the mechanic not standing on a footpath tile. Busy mechanics keep updated areas without
+  being teleported.
 - **Patrol areas are height‑ and water‑aware.** Path tiles are only linked into the
   same patrol area when the engine's `PathNavigator` reports a real `PathConnection`
   between them, and gardening tiles when actually walkable between each other
@@ -259,10 +269,9 @@ tile. It's disabled until "Adjust and assign" has been run once.
   always one contiguous, fully reachable region. If there are more disconnected
   pockets than staff to cover them, the largest pockets are covered first rather
   than merging areas a staff member couldn't actually walk across.
-- **Path graph caching.** The footpath graph built from `PathNavigator` is cached and
-  reused across zoning, nearest-zone assignment and mechanic detection within a single
-  "Adjust and assign" pass, and is invalidated automatically whenever a game action that
-  can change it runs (placing/removing paths or banners, changing land rights).
+- **Scan-local graph data.** Each scan caches footpath/surface/ownership reads and reuses one
+  `PathNavigator` query per visited level. Overlapping scans use generation tokens so stale work
+  cannot overwrite newer results; there is no second global zoning graph/cache to invalidate.
 - **Teleport vs. patrol:** a staff member's patrol area is always built in full,
   but the physical teleport target is the **nearest safely‑placeable** path tile,
   since the game rejects placement on obstructed tiles (benches, scenery, queue TV,
@@ -271,11 +280,12 @@ tile. It's disabled until "Adjust and assign" has been run once.
 
 ---
 
-## Configuration (in‑file)
+## Configuration
 
-Near the top of `src/config.ts` the default tunables are defined (and the
-initial values are assigned to the stores in `src/store.ts`). They're exposed
-directly in the UI, but their initial defaults live in code:
+Defaults live in `src/config.ts`; runtime values are shown in the UI and persisted
+with the park's shared storage. A disabled group's Needed count is zero, so the
+next confirmed adjustment fires that group's managed staff; disabling is not a
+"leave them alone" switch.
 
 | Store (default)                         | Purpose                               |
 | --------------------------------------- | ------------------------------------- |

@@ -16,6 +16,12 @@ export const enGB: Translations = {
 		"Summary of the most recent map scan: path tiles, queue tiles, garden tiles, ride exits and total owned tiles. Refreshed by Adjust staff count/Assign.",
 
 	"applyMessage.tooltip": "Reserved for status messages after Adjust staff count/Assign.",
+	"apply.preview": "Adjustment preview: hire {0}, fire {1}, reassign up to {2}.",
+	"confirm.title": "Confirm staff adjustment",
+	"confirm.fireWarning":
+		"This adjustment fires {0} staff member(s), including anyone made surplus by disabled management groups. No staff are changed until you confirm.",
+	"confirm.cancel": "Cancel",
+	"confirm.adjust": "Fire {0} and adjust",
 	"progress.tooltip": "Progress of the running Adjust staff count/Assign pass.",
 
 	"auto.on": "Automatic assignment is ON",
@@ -29,20 +35,23 @@ export const enGB: Translations = {
 	"status.assigningMechanics": "Assigning mechanics...",
 	"status.adjusting": "Adjusting staff count...",
 	"status.done": "Done",
+	"status.scanning": "Scanning the park...",
+	"status.reconciling": "Reconciling staff with the park...",
+	"status.autoError": "Automatic staff assignment could not be completed",
 
 	"button.adjustAndAssign": "Adjust and assign",
 	"button.adjustAndAssign.tooltip":
-		"Hire or fire staff of every enabled type to match the calculated Needed counts (hires when understaffed, fires oldest-first when overstaffed), then rebuild patrol areas from the most recently scanned tiles and teleport each staff member to the start of their new area.",
+		"Preview the staffing change first, confirming any firings. Hire or fire every enabled type to match Needed, preserve suitable positions, and apply only patrol-area differences.",
 
 	"staffGroup.enabled": "Enabled",
 	"staffGroup.enabledTooltip":
-		"Whether this staff type is managed by Adjust staff count and Assign. Unticking excludes it entirely from both actions.",
+		"Whether this staff type is managed. Unticking sets Needed to zero; the next confirmed adjustment fires its staff.",
 	"staffGroup.handymen.title": "Handymen",
 	"staffGroup.guards.title": "Guards",
 	"staffGroup.mechanics.title": "Mechanics",
 	"staffGroup.entertainers.title": "Entertainers",
 	"staffGroup.entertainers.enabledTooltip":
-		"Whether entertainers are managed by Adjust staff count and Assign. Unticking excludes them entirely from both actions.",
+		"Whether entertainers are managed. Unticking sets Needed to zero; the next confirmed adjustment fires them.",
 
 	"spinnerLabel.cleanup": "Cleanup",
 	"spinnerLabel.gardening": "Gardening",

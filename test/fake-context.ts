@@ -13,6 +13,7 @@ export class FakeContext implements GameContext {
 	readonly actions: RecordedAction[] = [];
 	readonly settings = new Map<string, unknown>();
 	subscriptions = 0;
+	actionSubscriptions = 0;
 	disposals = 0;
 	// The most recently subscribed action.execute callback, so tests can
 	// simulate a game action firing without a real event bus.
@@ -24,6 +25,10 @@ export class FakeContext implements GameContext {
 	// Result handed to every executeAction callback; override to simulate a
 	// failing game action.
 	actionResult: GameActionResult = {};
+	// When true, action callbacks (and roster changes) are held until
+	// runPendingActionCallbacks, allowing realistic delayed-hire tests.
+	deferActions = false;
+	private deferredActions: (() => void)[] = [];
 
 	// Optional hook invoked whenever a "staffhire" action is executed, so tests
 	// can simulate the OpenRCT2 roster actually growing after the action
@@ -49,15 +54,24 @@ export class FakeContext implements GameContext {
 
 	executeAction(action: string, args: object, callback: (result: GameActionResult) => void): void {
 		this.actions.push({ action: action, args: args as { [key: string]: unknown } });
-		// Single-player executes actions synchronously, so mirror that here.
-		if ("staffhire" === action && this.onStaffHire) {
-			this.onStaffHire(args as { [key: string]: unknown });
+		const complete = (): void => {
+			let peep: number | undefined = undefined;
+			if ("staffhire" === action && this.onStaffHire) {
+				peep = this.onStaffHire(args as { [key: string]: unknown });
+			}
+			const result = peep === undefined ? this.actionResult : { ...this.actionResult, peep: peep };
+			callback(result);
+		};
+		if (this.deferActions) {
+			this.deferredActions.push(complete);
+		} else {
+			complete();
 		}
-		callback(this.actionResult);
 	}
 
 	subscribe(_hook: "action.execute", callback: (event: GameActionEventArgs) => void): IDisposable {
 		this.subscriptions++;
+		this.actionSubscriptions++;
 		this.actionExecuteCallback = callback;
 		return {
 			dispose: (): void => {
@@ -79,6 +93,28 @@ export class FakeContext implements GameContext {
 
 	get pendingTimers(): number {
 		return this.timers.size;
+	}
+
+	get pendingActionCallbacks(): number {
+		return this.deferredActions.length;
+	}
+
+	runPendingActionCallbacks(): void {
+		const callbacks = this.deferredActions;
+		this.deferredActions = [];
+		for (const callback of callbacks) {
+			callback();
+		}
+	}
+
+	runAllActionCallbacks(maxPasses = 1000): void {
+		let passes = 0;
+		while (0 < this.deferredActions.length) {
+			if (++passes > maxPasses) {
+				throw new Error("deferred action queue did not drain");
+			}
+			this.runPendingActionCallbacks();
+		}
 	}
 
 	// Runs every currently pending timer once. Callbacks that schedule further

@@ -1,18 +1,21 @@
 import { FakeContext, fakeObjects } from "./fake-context";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { fakeMap, fakeRide } from "./fake-map";
 import {
+	type PathTileInfo,
+	cancelScan,
 	findAndReportParkEntrance,
 	findParkEntranceTiles,
 	invalidateGrassSurfaceStyleCache,
 	isGardenTile,
 	isPlainPathTile,
 	isQueueTile,
+	pathComponentWorkCounts,
 	scanFootpathNetwork,
 	surfaceBaseZAt,
 	tileKey,
 	worldToTile,
 } from "../src/scan";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fakeMap, fakeRide } from "./fake-map";
 import {
 	gardenAreaSizesStore,
 	gardenTilesCountStore,
@@ -20,6 +23,7 @@ import {
 	parkEntranceInfoStore,
 	pathTilesCountStore,
 	queueTilesCountStore,
+	scanInProgressStore,
 	tilesCalculatedStore,
 } from "../src/store";
 import {
@@ -55,6 +59,7 @@ beforeEach(() => {
 	gardenTilesCountStore.set(0);
 	ownedTilesCountStore.set(0);
 	tilesCalculatedStore.set(false);
+	scanInProgressStore.set(false);
 	parkEntranceInfoStore.set("");
 });
 
@@ -178,13 +183,134 @@ describe("scanFootpathNetwork (end-to-end)", () => {
 		expect(ownedTilesCountStore.get()).toBe(5);
 	});
 
-	it("calls onComplete synchronously and leaves tilesCalculated false when no entrance", () => {
+	it("falls back to owned paths when there is no park entrance", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 8, y: 8 },
+				{
+					"5,5": {
+						surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16 }],
+					},
+				},
+			),
+		);
 		let completed = false;
 		scanFootpathNetwork(function onScanComplete() {
 			completed = true;
 		});
+		ctx.runAllTimers();
 		expect(completed).toBe(true);
+		expect(tilesCalculatedStore.get()).toBe(true);
+		expect(pathTilesCountStore.get()).toBe(1);
+		expect(parkEntranceInfoStore.get()).not.toBe("");
+	});
+
+	it("chunks large footpath walks before publishing any counts", () => {
+		const tiles: Parameters<typeof fakeMap>[1] = {
+			"0,1": {
+				surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+				customElements: [entranceElement()],
+			},
+		};
+		for (let x = 1; x <= 140; x++) {
+			tiles[`${x},1`] = {
+				surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+				footpaths: [{ baseZ: 16 }],
+			};
+		}
+		setGameMap(fakeMap({ x: 160, y: 4 }, tiles));
+		scanFootpathNetwork();
 		expect(tilesCalculatedStore.get()).toBe(false);
+		expect(ctx.pendingTimers).toBe(1);
+		ctx.runPendingTimers();
+		expect(pathTilesCountStore.get()).toBe(0);
+		ctx.runAllTimers();
+		expect(pathTilesCountStore.get()).toBe(140);
+		expect(ctx.delays.every((delay) => 0 < delay)).toBe(true);
+	});
+
+	it("cancels pending scan work without publishing partial results", () => {
+		setGameMap(fakeMap({ x: 32, y: 4 }, {}));
+		scanFootpathNetwork();
+		expect(scanInProgressStore.get()).toBe(true);
+		cancelScan();
+		expect(scanInProgressStore.get()).toBe(false);
+		ctx.runAllTimers();
+		expect(tilesCalculatedStore.get()).toBe(false);
+	});
+
+	it("does not let an older overlapping scan overwrite newer results", () => {
+		const tiles: Parameters<typeof fakeMap>[1] = {
+			"0,1": {
+				surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+				customElements: [entranceElement()],
+			},
+		};
+		for (let x = 1; x <= 140; x++) {
+			tiles[`${x},1`] = {
+				surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+				footpaths: [{ baseZ: 16 }],
+			};
+		}
+		setGameMap(fakeMap({ x: 160, y: 4 }, tiles));
+		scanFootpathNetwork();
+		expect(scanInProgressStore.get()).toBe(true);
+
+		setGameMap(
+			fakeMap(
+				{ x: 4, y: 4 },
+				{
+					"1,1": {
+						surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16 }],
+					},
+				},
+			),
+		);
+		scanFootpathNetwork();
+		expect(pathTilesCountStore.get()).toBe(1);
+		expect(scanInProgressStore.get()).toBe(false);
+		ctx.runAllTimers();
+		expect(pathTilesCountStore.get()).toBe(1);
+	});
+
+	it("scans independent networks from every park entrance", () => {
+		const owned = { baseHeight: 0, surfaceStyle: 99, hasOwnership: true };
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"1,1": { surface: owned, customElements: [entranceElement()] },
+					"1,2": { surface: owned, footpaths: [{ baseZ: 16 }] },
+					"10,10": { surface: owned, customElements: [entranceElement()] },
+					"10,11": { surface: owned, footpaths: [{ baseZ: 16 }] },
+				},
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		expect(pathTilesCountStore.get()).toBe(2);
+	});
+});
+
+describe("pathComponentWorkCounts", () => {
+	it("does not use excluded queue tiles as connectors", () => {
+		const tiles: PathTileInfo[] = [
+			{ x: 0, y: 0, baseHeight: 1, baseZ: 16, isQueue: false, neighbourKeys: ["1,0,16"] },
+			{ x: 1, y: 0, baseHeight: 1, baseZ: 16, isQueue: true, neighbourKeys: ["0,0,16", "2,0,16"] },
+			{ x: 2, y: 0, baseHeight: 1, baseZ: 16, isQueue: false, neighbourKeys: ["1,0,16"] },
+		];
+		expect(pathComponentWorkCounts(tiles, true)).toEqual([3]);
+		expect(pathComponentWorkCounts(tiles, false)).toEqual([1, 1]);
+	});
+
+	it("counts stacked levels as one work tile", () => {
+		const tiles: PathTileInfo[] = [
+			{ x: 1, y: 1, baseHeight: 1, baseZ: 16, isQueue: false, neighbourKeys: ["1,1,32"] },
+			{ x: 1, y: 1, baseHeight: 2, baseZ: 32, isQueue: false, neighbourKeys: ["1,1,16"] },
+		];
+		expect(pathComponentWorkCounts(tiles, true)).toEqual([1]);
 	});
 });
 

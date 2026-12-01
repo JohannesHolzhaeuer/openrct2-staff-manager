@@ -1,8 +1,23 @@
+import { FakeContext, fakeObjects } from "./fake-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { handymenAssignedStore, handymenHiredStore, parkEntranceInfoStore } from "../src/store";
-import { resetGameContext, resetGameMap, setGameContext, setGameMap } from "../src/game";
-import { FakeContext } from "./fake-context";
-import { fakeMap } from "./fake-map";
+import {
+	autoEnabledStore,
+	handymenAssignedStore,
+	handymenHiredStore,
+	hasRanAdjustAndAssignStore,
+	parkEntranceInfoStore,
+	statusTextStore,
+} from "../src/store";
+import { fakeMap, fakeStaffWithPatrol } from "./fake-map";
+import {
+	resetGameContext,
+	resetGameMap,
+	resetGameObjects,
+	setGameContext,
+	setGameMap,
+	setGameObjects,
+} from "../src/game";
+import { resetStaffSettingsForTests } from "../src/settings";
 
 // ui.ts builds its window purely with openrct2-flexui widget factories. The
 // real factories need a live OpenRCT2 `ui` global to actually render
@@ -21,13 +36,28 @@ const openedWindows: unknown[] = [];
 // close over must be defined via vi.hoisted rather than as a plain const.
 const { STORE_MARKER, makeStore } = vi.hoisted(() => {
 	const marker = Symbol("store");
-	const make = function make<T>(initial: T): { [k: symbol]: true; get(): T; set(value: T): void } {
+	const make = function make<T>(initial: T): {
+		[k: symbol]: true;
+		get(): T;
+		set(value: T): void;
+		subscribe(callback: (value: T) => void): () => void;
+	} {
 		let value = initial;
+		const listeners = new Set<(value: T) => void>();
 		return {
 			[marker]: true,
 			get: (): T => value,
 			set: (next: T): void => {
 				value = next;
+				for (const listener of listeners) {
+					listener(next);
+				}
+			},
+			subscribe: (callback: (value: T) => void): (() => void) => {
+				listeners.add(callback);
+				return (): void => {
+					listeners.delete(callback);
+				};
 			},
 		};
 	};
@@ -38,6 +68,7 @@ interface FakeStore<T> {
 	[k: symbol]: true;
 	get(): T;
 	set(value: T): void;
+	subscribe(callback: (value: T) => void): () => void;
 }
 
 vi.mock("openrct2-flexui", () => {
@@ -55,9 +86,23 @@ vi.mock("openrct2-flexui", () => {
 	};
 	return {
 		Colour: { BrightGreen: 1, SaturatedRed: 2 },
-		window: (config: unknown): { open: () => void } => ({
-			open: (): void => {
+		window: (config: unknown) => ({
+			open: () => {
 				openedWindows.push(config);
+				return {
+					close: (): void => {
+						if (
+							typeof config === "object" &&
+							config !== null &&
+							"onClose" in config &&
+							typeof config.onClose === "function"
+						) {
+							config.onClose();
+						}
+					},
+					focus: (): void => undefined,
+					isOpen: (): boolean => true,
+				};
 			},
 		}),
 		box: passthrough,
@@ -78,7 +123,20 @@ vi.mock("openrct2-flexui", () => {
 			if (!fn) {
 				throw new Error("compute() called without a combiner function");
 			}
-			return makeStore(fn(...stores.map((s) => s.get())));
+			const read = (): unknown => fn(...stores.map((s) => s.get()));
+			return {
+				[STORE_MARKER]: true,
+				get: read,
+				set: (): void => undefined,
+				subscribe: (callback: (value: unknown) => void): (() => void) => {
+					const unsubscribes = stores.map((s) => s.subscribe(() => callback(read())));
+					return (): void => {
+						for (const unsubscribe of unsubscribes) {
+							unsubscribe();
+						}
+					};
+				},
+			};
 		},
 		isStore: (value: unknown): boolean =>
 			"object" === typeof value && null !== value && STORE_MARKER in value,
@@ -93,18 +151,78 @@ const testGlobal = globalThis as unknown as TestGlobal;
 
 let ctx: FakeContext = new FakeContext();
 
+const visitWidgets = function visitWidgets(
+	root: unknown,
+	visit: (widget: Record<string, unknown>) => void,
+): void {
+	if (Array.isArray(root)) {
+		for (const child of root) {
+			visitWidgets(child, visit);
+		}
+		return;
+	}
+	if (typeof root !== "object" || root === null) {
+		return;
+	}
+	const widget = root as Record<string, unknown>;
+	visit(widget);
+	if (Array.isArray(widget.content)) {
+		visitWidgets(widget.content, visit);
+	}
+};
+
+const textValue = function textValue(value: unknown): unknown {
+	if (
+		typeof value === "object" &&
+		value !== null &&
+		"get" in value &&
+		typeof value.get === "function"
+	) {
+		return value.get();
+	}
+	return value;
+};
+
+const findWidget = function findWidget(text: string): Record<string, unknown> | undefined {
+	for (const window of openedWindows) {
+		let found: Record<string, unknown> | undefined = undefined;
+		visitWidgets(window, (widget) => {
+			if (textValue(widget.text) === text) {
+				found = widget;
+			}
+		});
+		if (found) {
+			return found;
+		}
+	}
+	return undefined;
+};
+
+const clickButton = function clickButton(text: string): void {
+	const button = findWidget(text);
+	expect(button, `button ${text}`).toBeDefined();
+	if (typeof button?.onClick === "function") {
+		(button.onClick as () => void)();
+	}
+};
+
 beforeEach(() => {
+	resetStaffSettingsForTests();
+	hasRanAdjustAndAssignStore.set(false);
 	openedWindows.length = 0;
 	testGlobal.ui = { width: 800, height: 600 };
 	ctx = new FakeContext();
 	setGameContext(ctx);
 	setGameMap(fakeMap({ x: 1, y: 1 }));
+	setGameObjects(fakeObjects([]));
 });
 
 afterEach(() => {
+	resetStaffSettingsForTests();
 	delete testGlobal.ui;
 	resetGameContext();
 	resetGameMap();
+	resetGameObjects();
 	handymenHiredStore.set(0);
 	handymenAssignedStore.set(0);
 	parkEntranceInfoStore.set("");
@@ -123,13 +241,7 @@ describe("openWindow", () => {
 				{ x: 1, y: 1 },
 				{},
 				{
-					staff: [
-						{
-							id: 1,
-							staffType: "handyman",
-							patrolArea: { tiles: [{ x: 0, y: 0 }] },
-						} as unknown as Staff,
-					],
+					staff: [fakeStaffWithPatrol(1, "handyman", 0, [{ x: 0, y: 0 }])],
 				},
 			),
 		);
@@ -146,5 +258,88 @@ describe("openWindow", () => {
 		openWindow();
 
 		expect(parkEntranceInfoStore.get()).not.toBe("");
+	});
+
+	it("requires confirmation before firing staff", async () => {
+		setGameMap(
+			fakeMap(
+				{ x: 1, y: 1 },
+				{},
+				{
+					staff: [fakeStaffWithPatrol(1, "handyman", 0, [{ x: 0, y: 0 }])],
+				},
+			),
+		);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		clickButton("Adjust and assign");
+		expect(openedWindows).toHaveLength(2);
+		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
+
+		clickButton("Fire 1 and adjust");
+		expect(ctx.actionsOfType("stafffire")).toHaveLength(1);
+	});
+
+	it("cancels a destructive confirmation without firing anyone", async () => {
+		setGameMap(
+			fakeMap(
+				{ x: 1, y: 1 },
+				{},
+				{ staff: [fakeStaffWithPatrol(1, "handyman", 0, [{ x: 0, y: 0 }])] },
+			),
+		);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		clickButton("Adjust and assign");
+		clickButton("Cancel");
+		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
+	});
+
+	it("applies a zero-fire adjustment without a confirmation window", async () => {
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		const statuses: string[] = [];
+		const unsubscribe = statusTextStore.subscribe((value) => {
+			statuses.push(value);
+		});
+		clickButton("Adjust and assign");
+		unsubscribe();
+		expect(openedWindows).toHaveLength(1);
+		expect(statuses.some((value) => value.includes("hire 0, fire 0"))).toBe(true);
+	});
+
+	it("maps staffing differences to stat colours", async () => {
+		const { differenceColor } = await import("../src/ui");
+		expect(differenceColor(1)).toBe("{GREEN}");
+		expect(differenceColor(-1)).toBe("{RED}");
+		expect(differenceColor(0)).toBe("{BLACK}");
+	});
+
+	it("wires adjustment disabled state and auto toggle changes", async () => {
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		const adjust = findWidget("Adjust and assign");
+		const adjustDisabled = adjust?.disabled as FakeStore<boolean>;
+		expect(adjustDisabled.get()).toBe(false);
+
+		const autoToggle = findWidget("Automatic assignment is OFF");
+		const onChange = autoToggle?.onChange as (pressed: boolean) => void;
+		onChange(true);
+		expect(autoEnabledStore.get()).toBe(true);
+	});
+
+	it("allows turning persisted auto mode off before the first manual run", async () => {
+		ctx.settings.set("staffManager.autoEnabled.v1", false);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		autoEnabledStore.set(true);
+		const on = findWidget("Automatic assignment is ON");
+		const onDisabled = on?.disabled as FakeStore<boolean>;
+		expect(onDisabled.get()).toBe(false);
+
+		autoEnabledStore.set(false);
+		const off = findWidget("Automatic assignment is OFF");
+		const offDisabled = off?.disabled as FakeStore<boolean>;
+		expect(offDisabled.get()).toBe(true);
 	});
 });

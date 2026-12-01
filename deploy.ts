@@ -52,7 +52,7 @@ const defaultPluginDir = function defaultPluginDir(): string {
 
 const main = function main(): void {
 	if (!fs.existsSync(SOURCE_FILE)) {
-		console.error(`Build output not found: ${SOURCE_FILE} (run \`tsc\` first).`);
+		console.error(`Build output not found: ${SOURCE_FILE} (run \`npm run bundle\` first).`);
 		process.exit(1);
 	}
 

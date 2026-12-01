@@ -165,4 +165,21 @@ describe("teleportStaffToTile", () => {
 		ctx.runAllTimers();
 		expect(ctx.actionsOfType("peeppickup")).toHaveLength(1);
 	});
+
+	it("recovers the queue after callbacks never arrive", () => {
+		ctx.deferActions = true;
+		teleportStaffToTile(fakeStaff(7, "handyman"), { x: 1, y: 1, z: 0 });
+		teleportStaffToTile(fakeStaff(8, "handyman"), { x: 2, y: 2, z: 0 });
+		ctx.runAllTimers();
+		expect(ctx.pendingTimers).toBe(0);
+
+		ctx.deferActions = false;
+		teleportStaffToTile(fakeStaff(9, "handyman"), { x: 3, y: 3, z: 0 });
+		ctx.runAllTimers();
+		const actions = ctx.actionsOfType("peeppickup");
+		expect(actions.slice(-2).map((action) => [action.args.type, action.args.id])).toEqual([
+			[0, 9],
+			[2, 9],
+		]);
+	});
 });

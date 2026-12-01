@@ -1,34 +1,103 @@
-import { handleBoughtLandTile, handlePlacedPathTile } from "./staff-auto";
-import { hasNonGhostFootpathElements, isQueueTile, worldToTile } from "./scan";
-import { BATCH_TICK_DELAY } from "./staff";
-import { autoEnabledStore } from "./store";
+import {
+	AUTO_STORAGE_KEY,
+	autoEnabledStore,
+	entertainersEnabledStore,
+	entertainersIncludeQueueStore,
+	entertainersPerAreaStore,
+	entertainersTilesPerStaffStore,
+	guardsEnabledStore,
+	guardsTilesPerStaffStore,
+	handymenEnabledStore,
+	handymenMowerTilesPerStaffStore,
+	handymenTilesPerStaffStore,
+	mechanicsEnabledStore,
+	statusTextStore,
+} from "./store";
+import {
+	BATCH_TICK_DELAY,
+	adjustStaffCounts,
+	assignStaff,
+	isPluginStaffActionInFlight,
+	resetTeleports,
+} from "./staff";
+import {
+	handleBoughtLandTile,
+	handlePlacedPathTile,
+	isAutoHireInFlight,
+	resetAutoAreas,
+} from "./staff-auto";
+import { hasNonGhostFootpathElements, isQueueTile, scanFootpathNetwork, worldToTile } from "./scan";
 import { gameContext } from "./game";
+import { t } from "./i18n";
 
-// The storage key backing the persisted auto flag. Versioned so an earlier
-// persisted "on" value isn't carried over (the default is off).
-const AUTO_STORAGE_KEY = "staffManager.autoEnabled.v1";
-
-// How long to wait after the last relevant action before processing any queued tiles.
-// Coalesces bursts of tile placements (e.g. dragging a long path) into a single
-// batch, but never performs a full map rescan.
 const DEBOUNCE_MS = 250;
+const TILES_PER_TICK = 16;
+
+interface PendingTile {
+	x: number;
+	y: number;
+	kind: "path" | "queue" | "land";
+}
+
+// These edits can invalidate existing areas or reduce the desired staff count.
+// They require a debounced full reconciliation rather than an incremental add.
+const RECONCILE_ACTIONS = new Set<string>([
+	"footpathremove",
+	"footpathadditionplace",
+	"footpathadditionremove",
+	"bannerplace",
+	"bannerremove",
+	"landsetrights",
+	"landlower",
+	"landraise",
+	"landsmooth",
+	"surfacesetstyle",
+	"smallsceneryplace",
+	"smallsceneryremove",
+	"waterlower",
+	"waterraise",
+	"rideentranceexitremove",
+	"ridedemolish",
+	"parkentranceplace",
+	"parkentranceremove",
+	"staffhire",
+	"stafffire",
+]);
 
 let actionSubscription: IDisposable | undefined = undefined;
+let settingsSubscribed = false;
+let settingsUnsubscribes: (() => void)[] = [];
 let pendingTimer: number | undefined = undefined;
-let pendingTiles: { x: number; y: number; kind: "path" | "queue" | "land" }[] = [];
+let workTimer: number | undefined = undefined;
+let pendingTiles: PendingTile[] = [];
+const ghostPreviewTiles = new Map<string, number>();
+let needsReconcile = false;
 let isWorking = false;
+let generation = 0;
 
-// Deduplicates a list of pending tiles by (x, y, kind), preserving order. Dragging
-// the path tool fires a burst of actions that can place the same tile more than
-// once (e.g. over a drag, or a preview plus the actual placement); without this, each
-// duplicate would be handled separately (and, worse, could hire a fresh staff
-// member each time). Keeping the first occurrence per tile means each distinct
-// tile is handled exactly once per batch.
-const dedupeTiles = function dedupeTiles(
-	tiles: { x: number; y: number; kind: "path" | "queue" | "land" }[],
-): { x: number; y: number; kind: "path" | "queue" | "land" }[] {
+const clearTimer = function clearTimer(handle: number | undefined): undefined {
+	if (handle !== undefined) {
+		gameContext().clearTimeout(handle);
+	}
+	return undefined;
+};
+
+const actionSucceeded = function actionSucceeded(e: GameActionEventArgs): boolean {
+	return !e.result || e.result.error === undefined || e.result.error === 0;
+};
+
+const reportAutoError = function reportAutoError(error: unknown): void {
+	statusTextStore.set(
+		error instanceof Error
+			? `${t("status.autoError")}: ${error.message}`
+			: `${t("status.autoError")}: ${String(error)}`,
+	);
+};
+
+// Deduplicates by x/y/kind while preserving the first occurrence's order.
+const dedupeTiles = function dedupeTiles(tiles: PendingTile[]): PendingTile[] {
 	const seen = new Set<string>();
-	const result: { x: number; y: number; kind: "path" | "queue" | "land" }[] = [];
+	const result: PendingTile[] = [];
 	for (const tile of tiles) {
 		const key = `${tile.x}:${tile.y}:${tile.kind}`;
 		if (!seen.has(key)) {
@@ -39,59 +108,182 @@ const dedupeTiles = function dedupeTiles(
 	return result;
 };
 
-// How many pending tiles to handle per game tick. Processing is chunked and
-// re-scheduled with context.setTimeout so a large burst of queued tiles (e.g. a
-// long path drag) never blocks the game loop in one tick (which froze the game).
-const TILES_PER_TICK = 16;
+const finishWork = function finishWork(workGeneration: number): void {
+	if (workGeneration !== generation) {
+		return;
+	}
+	workTimer = undefined;
+	isWorking = false;
+	if (needsReconcile || 0 < pendingTiles.length) {
+		schedule();
+	}
+};
+
+const runReconciliation = function runReconciliation(workGeneration: number): void {
+	isWorking = true;
+	pendingTiles = [];
+	resetAutoAreas();
+	statusTextStore.set(t("status.reconciling"));
+	scanFootpathNetwork(function onScanComplete(cancelled) {
+		if (workGeneration !== generation) {
+			return;
+		}
+		if (cancelled) {
+			finishWork(workGeneration);
+			return;
+		}
+		adjustStaffCounts(function onStaffAdjusted() {
+			if (workGeneration !== generation) {
+				return;
+			}
+			assignStaff(function onStaffAssigned() {
+				resetAutoAreas();
+				finishWork(workGeneration);
+			});
+		});
+	});
+};
+
+const runTileBatch = function runTileBatch(tiles: PendingTile[], workGeneration: number): void {
+	isWorking = true;
+	let index = 0;
+	let firstError: unknown = undefined;
+	const step = function step(): void {
+		if (workGeneration !== generation) {
+			return;
+		}
+		const end = Math.min(tiles.length, index + TILES_PER_TICK);
+		for (; index < end; index++) {
+			try {
+				const tile = tiles[index];
+				if ("land" === tile.kind) {
+					handleBoughtLandTile(tile.x, tile.y);
+				} else {
+					handlePlacedPathTile(tile.x, tile.y, "queue" === tile.kind);
+				}
+			} catch (error) {
+				// Advance past the bad tile. Re-running it every tick would keep the
+				// queue permanently busy and hide every subsequent map edit.
+				firstError ??= error;
+			}
+		}
+		if (index < tiles.length) {
+			workTimer = gameContext().setTimeout(step, BATCH_TICK_DELAY);
+		} else {
+			if (firstError !== undefined) {
+				reportAutoError(firstError);
+			}
+			finishWork(workGeneration);
+		}
+	};
+	step();
+};
+
+const processPending = function processPending(): void {
+	pendingTimer = undefined;
+	if (isWorking) {
+		return;
+	}
+	if (needsReconcile) {
+		needsReconcile = false;
+		runReconciliation(generation);
+		return;
+	}
+	const tiles = dedupeTiles(pendingTiles);
+	pendingTiles = [];
+	if (0 < tiles.length) {
+		runTileBatch(tiles, generation);
+	}
+};
+
+const schedule = function schedule(): void {
+	pendingTimer = clearTimer(pendingTimer);
+	const scheduledGeneration = generation;
+	pendingTimer = gameContext().setTimeout(function runPendingProcessing() {
+		if (scheduledGeneration === generation) {
+			processPending();
+		}
+	}, DEBOUNCE_MS);
+};
 
 export const setAutoEnabled = function setAutoEnabled(enabled: boolean): void {
 	autoEnabledStore.set(enabled);
-	gameContext().setSetting(AUTO_STORAGE_KEY, enabled);
-	if (undefined !== pendingTimer) {
-		gameContext().clearTimeout(pendingTimer);
-		pendingTimer = undefined;
+	try {
+		gameContext().setSetting(AUTO_STORAGE_KEY, enabled);
+	} catch {
+		// Storage is best-effort; toggling auto must not abort the queue lifecycle.
 	}
+	generation++;
+	pendingTimer = clearTimer(pendingTimer);
+	workTimer = clearTimer(workTimer);
 	pendingTiles = [];
+	ghostPreviewTiles.clear();
+	needsReconcile = false;
+	isWorking = false;
+	resetAutoAreas();
+	if (!enabled) {
+		resetTeleports();
+	}
 	if (actionSubscription) {
 		actionSubscription.dispose();
 		actionSubscription = undefined;
 	}
 	if (enabled) {
+		subscribeToSettings();
 		actionSubscription = gameContext().subscribe("action.execute", onAction);
 	}
 };
 
-// Called for every executed game action while auto is on.
 const onAction = function onAction(e: GameActionEventArgs): void {
-	// Ignore actions fired by this plugin itself (hires/teleports/patrol-area).
-	if (isWorking) {
+	if (!actionSucceeded(e)) {
+		return;
+	}
+	// Ignore only this plugin's own staff actions. Player map edits must still be
+	// queued while a previous batch is working; otherwise long drags lose hires.
+	if (
+		("staffhire" === e.action || "stafffire" === e.action) &&
+		(isPluginStaffActionInFlight() || isAutoHireInFlight())
+	) {
 		return;
 	}
 	collectFromAction(e);
 };
 
-// Extracts the affected tile(s) from a relevant action and queues them.
+const requestReconciliation = function requestReconciliation(): void {
+	needsReconcile = true;
+	schedule();
+};
+
 const collectFromAction = function collectFromAction(e: GameActionEventArgs): void {
 	const action = e.action;
-
-	if ("footpathplace" === action || "footpathremove" === action) {
+	if ("footpathremove" === action) {
 		const args = e.args as { x: number; y: number };
 		const tile = worldToTile(args.x, args.y);
-		// Removing a path can't change need upward (staff aren't going to need more of
-		// a removed tile), so only handle placements.
-		if ("footpathplace" === action) {
-			queueTileIfPlacedPath(tile.x, tile.y);
+		const key = `${tile.x},${tile.y}`;
+		const ghostTimestamp = ghostPreviewTiles.get(key);
+		ghostPreviewTiles.delete(key);
+		const elapsed = ghostTimestamp === undefined ? -1 : Date.now() - ghostTimestamp;
+		if (0 <= elapsed && 1000 > elapsed) {
+			return;
 		}
+		requestReconciliation();
+		return;
+	}
+	if (RECONCILE_ACTIONS.has(action)) {
+		requestReconciliation();
+		return;
+	}
+
+	if ("footpathplace" === action) {
+		const args = e.args as { x: number; y: number };
+		const tile = worldToTile(args.x, args.y);
+		queueTileIfPlacedPath(tile.x, tile.y);
 		return;
 	}
 
 	if ("footpathlayoutplace" === action) {
-		const args = e.args as { x: number; y: number; slope: number };
+		const args = e.args as { x: number; y: number };
 		const centre = worldToTile(args.x, args.y);
-		// A layout place can add the centre and (via the slope edges bitmask)
-		// adjacent tiles; process the centre plus its cardinal neighbours that got a
-		// footpath. To keep it simple and still robust, queue the touched tiles that
-		// actually now have a path.
 		queueTileIfPlacedPath(centre.x, centre.y);
 		return;
 	}
@@ -115,9 +307,7 @@ const collectFromAction = function collectFromAction(e: GameActionEventArgs): vo
 		return;
 	}
 
-	// rideentranceexitplace: an exit placed next to an existing path should get a
-	// mechanic. We treat the placed exit tile as a "path-like" tile so the mechanic
-	// adjacency check runs.
+	// An exit placed next to an existing path should get a mechanic.
 	if ("rideentranceexitplace" === action) {
 		const args = e.args as { x: number; y: number; isExit: boolean };
 		if (args.isExit) {
@@ -125,79 +315,61 @@ const collectFromAction = function collectFromAction(e: GameActionEventArgs): vo
 			pendingTiles.push({ x: tile.x, y: tile.y, kind: "path" });
 			schedule();
 		}
-		return;
 	}
 };
 
-// Queues a freshly placed path/queue tile, but only if it now actually holds a
-// real (non-ghost) footpath. Hovering the path tool fires repeated
-// footpathplace actions that add then remove a ghost preview path; without the
-// non-ghost check, every hover tile would be queued and then classified as
-// "land", hiring a staff member (or reassigning one) for a tile no path was
-// ever built on.
 const queueTileIfPlacedPath = function queueTileIfPlacedPath(x: number, y: number): void {
+	const key = `${x},${y}`;
 	if (!hasNonGhostFootpathElements(x, y)) {
+		ghostPreviewTiles.set(key, Date.now());
 		return;
 	}
-	let kind: "queue" | "path" = "path";
-	if (isQueueTile(x, y)) {
-		kind = "queue";
-	}
+	ghostPreviewTiles.delete(key);
+	const kind: "queue" | "path" = isQueueTile(x, y) ? "queue" : "path";
 	pendingTiles.push({ x: x, y: y, kind: kind });
 	schedule();
 };
 
-// Debounce: coalesce a burst of tile placements into one grouped processing pass.
-const schedule = function schedule(): void {
-	if (undefined !== pendingTimer) {
-		gameContext().clearTimeout(pendingTimer);
-	}
-	pendingTimer = gameContext().setTimeout(function runPendingProcessing() {
-		pendingTimer = undefined;
-		processPending();
-	}, DEBOUNCE_MS);
-};
-
-// Processes all queued tiles in one batch per tick (still only touching affected
-// tiles, no full map scan), chunking the work across ticks so a large burst
-// (e.g. a long path drag) doesn't block the game loop.
-const processPending = function processPending(): void {
-	const tiles = dedupeTiles(pendingTiles);
-	pendingTiles = [];
-	if (0 === tiles.length) {
+const subscribeToSettings = function subscribeToSettings(): void {
+	if (settingsSubscribed) {
 		return;
 	}
-	if (isWorking) {
-		return;
-	}
-	isWorking = true;
-	let index = 0;
-	const step = function step(): void {
-		const end = Math.min(tiles.length, index + TILES_PER_TICK);
-		try {
-			for (; index < end; index++) {
-				const t = tiles[index];
-				if ("land" === t.kind) {
-					handleBoughtLandTile(t.x, t.y);
-				} else {
-					handlePlacedPathTile(t.x, t.y, "queue" === t.kind);
+	settingsSubscribed = true;
+	const stores: { subscribe(callback: () => void): () => void }[] = [
+		entertainersEnabledStore,
+		entertainersIncludeQueueStore,
+		entertainersPerAreaStore,
+		entertainersTilesPerStaffStore,
+		guardsEnabledStore,
+		guardsTilesPerStaffStore,
+		handymenEnabledStore,
+		handymenMowerTilesPerStaffStore,
+		handymenTilesPerStaffStore,
+		mechanicsEnabledStore,
+	];
+	for (const store of stores) {
+		settingsUnsubscribes.push(
+			store.subscribe(function onSettingChanged() {
+				if (autoEnabledStore.get()) {
+					resetAutoAreas();
+					requestReconciliation();
 				}
-			}
-		} catch {
-			// ignore errors from individual tile handling
-		}
-		if (index < tiles.length) {
-			gameContext().setTimeout(step, BATCH_TICK_DELAY);
-		} else {
-			isWorking = false;
-		}
-	};
-	step();
+			}),
+		);
+	}
 };
 
-// Initialises automatic mode from the persisted setting. Safe to call more than once
-// (only subscribes when the flag is true and no subscription exists yet).
+// Test seam only: dispose subscriptions tied to a fake context before replacing it.
+export const resetAutoForTests = function resetAutoForTests(): void {
+	settingsSubscribed = false;
+	for (const unsubscribe of settingsUnsubscribes) {
+		unsubscribe();
+	}
+	settingsUnsubscribes = [];
+};
+
 export const initAuto = function initAuto(): void {
+	subscribeToSettings();
 	if (autoEnabledStore.get() && undefined === actionSubscription) {
 		actionSubscription = gameContext().subscribe("action.execute", onAction);
 	}
