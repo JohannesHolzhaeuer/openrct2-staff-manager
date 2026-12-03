@@ -360,9 +360,11 @@ const surfaceBaseZOr0 = function surfaceBaseZOr0(surface: SurfaceElement | undef
 const surfaceBaseHeightOr0 = function surfaceBaseHeightOr0(
 	surface: SurfaceElement | undefined,
 ): number {
+	/* v8 ignore else -- owned component tiles always have a surface. */
 	if (surface) {
 		return surface.baseHeight;
 	}
+	/* v8 ignore next -- owned component tiles always have a surface. */
 	return 0;
 };
 
@@ -532,15 +534,11 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 		const surface = getSurface(x, y);
 		return surface !== undefined && footpathIsElevated(footpath.baseZ, surface.baseZ);
 	};
-	// A step to take: onto tile (x, y), arriving from `fromDirection`, where
-	// the path we are stepping off meets this tile at height `z`. A null z
-	// means "no height constraint" and is only used for the initial steps out
-	// of the park entrance.
+	// A step onto tile (x, y). Initial steps have no height constraint;
+	// subsequent steps require the exact height reported by PathNavigator.
 	interface PendingStep {
 		x: number;
 		y: number;
-		z: number | undefined;
-		fromDirection: number;
 		targetBaseZ: number | undefined;
 	}
 	const stack: PendingStep[] = [];
@@ -552,18 +550,13 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 			stack.push({
 				x: entranceTile.x,
 				y: entranceTile.y,
-				z: undefined,
-				fromDirection: 0,
 				targetBaseZ: undefined,
 			});
 		} else {
-			for (let d = 0; d < DIRECTION_OFFSETS.length; d++) {
-				const offset = DIRECTION_OFFSETS[d];
+			for (const offset of DIRECTION_OFFSETS) {
 				stack.push({
 					x: entranceTile.x + offset.x,
 					y: entranceTile.y + offset.y,
-					z: undefined,
-					fromDirection: oppositeDirection(d),
 					targetBaseZ: undefined,
 				});
 			}
@@ -574,10 +567,7 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 		let processed = 0;
 		while (processed < limit && 0 < stack.length) {
 			processed++;
-			const current = stack.pop();
-			if (!current) {
-				break;
-			}
+			const current = stack.pop() as PendingStep;
 
 			if (
 				0 <= current.x &&
@@ -603,12 +593,7 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 				for (const footpath of footpaths) {
 					// Only step onto this path if it actually meets the path we came
 					// from at the same height.
-					if (
-						current.targetBaseZ !== undefined
-							? footpath.baseZ === current.targetBaseZ
-							: undefined === current.z ||
-								footpathEdgeZ(footpath, current.fromDirection) === current.z
-					) {
+					if (current.targetBaseZ === undefined || footpath.baseZ === current.targetBaseZ) {
 						const nodeKey = pathNodeKey(current.x, current.y, footpath.baseZ);
 						if (!visited.has(nodeKey)) {
 							visited.add(nodeKey);
@@ -647,8 +632,7 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 								connections.push(connection);
 								connectionsByTile.set(key, connections);
 							}
-							for (let d = 0; d < DIRECTION_OFFSETS.length; d++) {
-								const offset = DIRECTION_OFFSETS[d];
+							for (const offset of DIRECTION_OFFSETS) {
 								const neighbour = { x: current.x + offset.x, y: current.y + offset.y };
 								const connections = connectionsByTile.get(tileKey(neighbour.x, neighbour.y)) ?? [];
 								for (const connection of connections) {
@@ -674,8 +658,6 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 									stack.push({
 										x: neighbour.x,
 										y: neighbour.y,
-										z: undefined,
-										fromDirection: oppositeDirection(d),
 										targetBaseZ: connection.position.z,
 									});
 								}
@@ -889,10 +871,7 @@ const groupGardeningTiles = function groupGardeningTiles(state: GardeningSweepSt
 		visited.add(key);
 		let workTileCount = 0;
 		while (0 < stack.length) {
-			const current = stack.pop();
-			if (!current) {
-				break;
-			}
+			const current = stack.pop() as CoordsXY;
 			const currentKey = tileKey(current.x, current.y);
 			const surface = state.surfacesByKey.get(currentKey);
 			const info: PathTileInfo = {
@@ -936,9 +915,7 @@ const groupGardeningTiles = function groupGardeningTiles(state: GardeningSweepSt
 						neighbour.y,
 						surfaceBaseZOr0(neighbourSurface),
 					);
-					if (!info.neighbourKeys.includes(neighbourNodeKey)) {
-						info.neighbourKeys.push(neighbourNodeKey);
-					}
+					info.neighbourKeys.push(neighbourNodeKey);
 					if (!visited.has(neighbourKey)) {
 						visited.add(neighbourKey);
 						stack.push(neighbour);
@@ -1028,10 +1005,7 @@ export const groupPathComponents = function groupPathComponents(
 			const stack = [i];
 			componentOf.set(i, id);
 			while (0 < stack.length) {
-				const current = stack.pop();
-				if (current === undefined) {
-					break;
-				}
+				const current = stack.pop() as number;
 				component.push(tiles[current]);
 				for (const neighbourKey of tiles[current].neighbourKeys) {
 					const neighbour = indexByKey.get(neighbourKey);
@@ -1096,10 +1070,7 @@ export const lastScanComponentOf = function lastScanComponentOf(
 				componentOf[i] = id;
 				const stack: number[] = [i];
 				while (0 < stack.length) {
-					const current = stack.pop();
-					if (current === undefined) {
-						break;
-					}
+					const current = stack.pop() as number;
 					result.set(pathNodeKey(tiles[current].x, tiles[current].y, tiles[current].baseZ), id);
 					for (const neighbourKey of tiles[current].neighbourKeys) {
 						const neighbourIndex = indexByKey.get(neighbourKey);

@@ -71,43 +71,32 @@ import { t } from "./i18n";
 const STAT_ROW_HEIGHT = 12;
 
 const coloredText = function coloredText(
-	colorToken: Bindable<string> | undefined,
+	colorToken: Store<string> | undefined,
 	text: Bindable<string>,
 ): Bindable<string> {
 	if (!colorToken) {
 		return text;
 	}
-	if (isStore(colorToken) && isStore(text)) {
+	if (isStore(text)) {
 		return compute(colorToken, text, function combineTokenAndText(token: string, t: string) {
 			return token + t;
 		});
 	}
-	if (isStore(colorToken)) {
-		return compute(colorToken, function prependToken(token: string) {
-			return token + (text as string);
-		});
-	}
-	if (isStore(text)) {
-		return compute(text, function appendToToken(t: string) {
-			return colorToken + t;
-		});
-	}
-	return colorToken + text;
+	return compute(colorToken, function prependToken(token: string) {
+		return token + text;
+	});
 };
 
-const textOf = function textOf(value: Bindable<number>): Bindable<string> {
-	if (isStore(value)) {
-		return compute(value, String);
-	}
-	return String(value);
+const textOf = function textOf(value: Store<number>): Store<string> {
+	return compute(value, String);
 };
 
 const statRow = function statRow(options: {
 	name: string;
-	value: Bindable<number>;
+	value: Store<number>;
 	tooltip: string;
 	disabled: Bindable<boolean>;
-	colorToken?: Bindable<string>;
+	colorToken?: Store<string>;
 }): WidgetCreator<FlexiblePosition> {
 	const { name, value, tooltip, disabled, colorToken } = options;
 	const text = textOf(value);
@@ -146,52 +135,35 @@ export const differenceColor = function differenceColor(d: number): string {
 	return "{BLACK}";
 };
 
-const toStore = function toStore<T>(value: Bindable<T>): Store<T> {
-	if (isStore(value)) {
-		return value;
-	}
-	return flexStore(value);
-};
-
 const computeDifference = function computeDifference(
-	needed: Bindable<number>,
-	hired: Bindable<number>,
-): Bindable<number> {
-	if (isStore(needed) || isStore(hired)) {
-		return compute(
-			toStore(needed),
-			toStore(hired),
-			function subtractHiredFromNeeded(n: number, h: number) {
-				return n - h;
-			},
-		);
-	}
-	return needed - hired;
+	needed: Store<number>,
+	hired: Store<number>,
+): Store<number> {
+	return compute(needed, hired, function subtractHiredFromNeeded(n: number, h: number) {
+		return n - h;
+	});
 };
 
 const computeDifferenceColorToken = function computeDifferenceColorToken(
-	difference: Bindable<number>,
-	disabled: Bindable<boolean>,
-): Bindable<string> {
-	if (isStore(difference) || isStore(disabled)) {
-		return compute(
-			toStore(difference),
-			toStore(disabled),
-			function differenceColorTokenFor(d: number, isDisabled: boolean) {
-				if (isDisabled) {
-					return "";
-				}
-				return differenceColor(d);
-			},
-		);
-	}
-	return differenceColor(difference);
+	difference: Store<number>,
+	disabled: Store<boolean>,
+): Store<string> {
+	return compute(
+		difference,
+		disabled,
+		function differenceColorTokenFor(d: number, isDisabled: boolean) {
+			if (isDisabled) {
+				return "";
+			}
+			return differenceColor(d);
+		},
+	);
 };
 
 const statTable = function statTable(
-	needed: Bindable<number>,
-	hired: Bindable<number>,
-	disabled: Bindable<boolean>,
+	needed: Store<number>,
+	hired: Store<number>,
+	disabled: Store<boolean>,
 ): WidgetCreator<FlexiblePosition>[] {
 	const difference = computeDifference(needed, hired);
 	// The colour token forces a text colour that would otherwise override the
@@ -230,7 +202,7 @@ const PARK_ENTRANCE_CELL_HEIGHT = 24;
 
 const parkEntranceStatCell = function parkEntranceStatCell(
 	name: string,
-	value: Bindable<number>,
+	value: Store<number>,
 ): WidgetCreator<FlexiblePosition> {
 	const valueText = textOf(value);
 	return vertical({
@@ -323,13 +295,11 @@ const parkEntranceStatTable = function parkEntranceStatTable(): WidgetCreator<Fl
 // marginRect groups in the mockup (Handymen, Guards, Mechanics).
 const tilesPerStaffRow = function tilesPerStaffRow(options: {
 	tilesPerStaff: WritableStore<number> | undefined;
-	spinnerLabel: string | undefined;
-	spinnerTooltip: string | undefined;
+	spinnerLabel: string;
+	spinnerTooltip: string;
 	controlsDisabled: Store<boolean>;
-	onSettingsChanged: (() => void) | undefined;
 }): WidgetCreator<FlexiblePosition>[] {
-	const { tilesPerStaff, spinnerLabel, spinnerTooltip, controlsDisabled, onSettingsChanged } =
-		options;
+	const { tilesPerStaff, spinnerLabel, spinnerTooltip, controlsDisabled } = options;
 	if (!tilesPerStaff) {
 		return [];
 	}
@@ -339,11 +309,11 @@ const tilesPerStaffRow = function tilesPerStaffRow(options: {
 			height: 14,
 			content: [
 				label({
-					text: spinnerLabel ?? "",
+					text: spinnerLabel,
 					width: "2w",
 					height: 14,
 					padding: { top: 2 },
-					tooltip: spinnerTooltip ?? t("tooltip.handymenCleanupSpinner"),
+					tooltip: spinnerTooltip,
 					disabled: controlsDisabled,
 				}),
 				spinner({
@@ -352,13 +322,10 @@ const tilesPerStaffRow = function tilesPerStaffRow(options: {
 					maximum: 999,
 					width: "3w",
 					height: 14,
-					tooltip: spinnerTooltip ?? t("tooltip.handymenCleanupSpinner"),
+					tooltip: spinnerTooltip,
 					disabled: controlsDisabled,
 					onChange: function onChange(value) {
 						tilesPerStaff.set(value);
-						if (onSettingsChanged) {
-							onSettingsChanged();
-						}
 					},
 				}),
 			],
@@ -368,11 +335,10 @@ const tilesPerStaffRow = function tilesPerStaffRow(options: {
 
 const mowerTilesPerStaffRow = function mowerTilesPerStaffRow(options: {
 	mowerTilesPerStaff: WritableStore<number> | undefined;
-	mowerSpinnerLabel: string | undefined;
+	mowerSpinnerLabel: string;
 	controlsDisabled: Store<boolean>;
-	onSettingsChanged: (() => void) | undefined;
 }): WidgetCreator<FlexiblePosition>[] {
-	const { mowerTilesPerStaff, mowerSpinnerLabel, controlsDisabled, onSettingsChanged } = options;
+	const { mowerTilesPerStaff, mowerSpinnerLabel, controlsDisabled } = options;
 	if (!mowerTilesPerStaff) {
 		return [];
 	}
@@ -382,7 +348,7 @@ const mowerTilesPerStaffRow = function mowerTilesPerStaffRow(options: {
 			height: 14,
 			content: [
 				label({
-					text: mowerSpinnerLabel ?? "",
+					text: mowerSpinnerLabel,
 					width: "2w",
 					height: 14,
 					padding: { top: 2 },
@@ -399,9 +365,6 @@ const mowerTilesPerStaffRow = function mowerTilesPerStaffRow(options: {
 					disabled: controlsDisabled,
 					onChange: function onChange(value) {
 						mowerTilesPerStaff.set(value);
-						if (onSettingsChanged) {
-							onSettingsChanged();
-						}
 					},
 				}),
 			],
@@ -412,17 +375,16 @@ const mowerTilesPerStaffRow = function mowerTilesPerStaffRow(options: {
 const staffGroup = function staffGroup(options: {
 	title: string;
 	tilesPerStaff: WritableStore<number> | undefined;
-	needed: Bindable<number>;
-	hired: Bindable<number>;
+	needed: Store<number>;
+	hired: Store<number>;
 	width: Scale;
 	height: Scale;
 	enabled: WritableStore<boolean>;
 	controlsDisabled: Store<boolean>;
-	spinnerLabel?: string;
+	spinnerLabel: string;
 	mowerTilesPerStaff?: WritableStore<number>;
-	mowerSpinnerLabel?: string;
-	spinnerTooltip?: string;
-	onSettingsChanged?: () => void;
+	mowerSpinnerLabel: string;
+	spinnerTooltip: string;
 }): WidgetCreator<FlexiblePosition> {
 	const {
 		title,
@@ -437,7 +399,6 @@ const staffGroup = function staffGroup(options: {
 		mowerTilesPerStaff,
 		mowerSpinnerLabel,
 		spinnerTooltip,
-		onSettingsChanged,
 	} = options;
 	return box({
 		text: title,
@@ -462,13 +423,11 @@ const staffGroup = function staffGroup(options: {
 					spinnerLabel,
 					spinnerTooltip,
 					controlsDisabled,
-					onSettingsChanged,
 				}),
 				...mowerTilesPerStaffRow({
 					mowerTilesPerStaff,
 					mowerSpinnerLabel,
 					controlsDisabled,
-					onSettingsChanged,
 				}),
 				...statTable(needed, hired, controlsDisabled),
 			],
@@ -479,8 +438,8 @@ const staffGroup = function staffGroup(options: {
 // One bordered box for entertainers: same as staffGroup plus a "Queue"
 // toggle underneath, laid out vertically like in the mockup.
 const entertainersGroup = function entertainersGroup(options: {
-	needed: Bindable<number>;
-	hired: Bindable<number>;
+	needed: Store<number>;
+	hired: Store<number>;
 	width: Scale;
 	height: Scale;
 	enabled: WritableStore<boolean>;
@@ -829,6 +788,7 @@ const staffManagerWindowTemplate = function staffManagerWindowTemplate(): Window
 								enabled: guardsEnabledStore,
 								controlsDisabled: guardsControlsDisabledStore,
 								spinnerLabel: t("spinnerLabel.tilesPerStaff"),
+								mowerSpinnerLabel: "",
 								spinnerTooltip: t("tooltip.guardsSpinner"),
 							}),
 						],
@@ -847,6 +807,9 @@ const staffManagerWindowTemplate = function staffManagerWindowTemplate(): Window
 								height: MECHANICS_HEIGHT,
 								enabled: mechanicsEnabledStore,
 								controlsDisabled: mechanicsControlsDisabledStore,
+								spinnerLabel: "",
+								mowerSpinnerLabel: "",
+								spinnerTooltip: "",
 							}),
 							entertainersGroup({
 								needed: entertainersNeededStore,

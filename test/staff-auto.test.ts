@@ -17,8 +17,14 @@ import {
 	handymenMowerTilesPerStaffStore,
 	handymenTilesPerStaffStore,
 	mechanicsEnabledStore,
+	statusTextStore,
 } from "../src/store";
-import { handleBoughtLandTile, handlePlacedPathTile, resetAutoAreas } from "../src/staff-auto";
+import {
+	handleBoughtLandTile,
+	handlePlacedPathTile,
+	isAutoHireInFlight,
+	resetAutoAreas,
+} from "../src/staff-auto";
 import {
 	resetGameContext,
 	resetGameMap,
@@ -135,6 +141,76 @@ describe("handlePlacedPathTile - single staff type decisions", () => {
 		handlePlacedPathTile(1, 1, false);
 		ctx.runAllTimers();
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
+	});
+
+	it("preserves stacked levels when seeded coordinates are absent from the last scan", () => {
+		handymenEnabledStore.set(true);
+		const staff = fakeStaffWithPatrol(1, "handyman", HANDYMAN_ORDERS_CLEANUP, [
+			{ x: 32, y: 32 },
+			{ x: 32, y: 64 },
+		]);
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"1,1": { ...pathTile(), surface: { baseHeight: 0, surfaceStyle: 99 } },
+					"1,2": { ...pathTile(), footpaths: [{ baseZ: 8 }, { baseZ: 32 }] },
+					"5,5": pathTile(),
+				},
+				{ staff: [staff] },
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		handlePlacedPathTile(5, 5, false);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+	});
+
+	it("deduplicates repeated coordinates while seeding an existing patrol", () => {
+		handymenEnabledStore.set(true);
+		const staff = fakeStaffWithPatrol(1, "handyman", HANDYMAN_ORDERS_CLEANUP, [
+			{ x: 32, y: 32 },
+			{ x: 32, y: 32 },
+		]);
+		setGameMap(fakeMap({ x: 16, y: 16 }, { "1,1": pathTile() }, { staff: [staff] }));
+		handlePlacedPathTile(1, 1, false);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
+	});
+
+	it("keeps stacked path levels in the same auto area coordinate", () => {
+		handymenEnabledStore.set(true);
+		handymenTilesPerStaffStore.set(8);
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"1,1": { ...pathTile(8), footpaths: [{ baseZ: 8 }, { baseZ: 32 }] },
+				},
+				{ staff: [] },
+			),
+		);
+		handlePlacedPathTile(1, 1, false);
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(2);
+	});
+
+	it("extends existing guard and entertainer areas instead of rehiring", () => {
+		guardsEnabledStore.set(true);
+		entertainersEnabledStore.set(true);
+		const guard = fakeStaffWithPatrol(1, "security", 0, [{ x: 32, y: 32 }]);
+		const entertainer = fakeStaffWithPatrol(2, "entertainer", 0, [{ x: 32, y: 32 }]);
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ "1,1": pathTile(), "1,2": pathTile() },
+				{ staff: [guard, entertainer] },
+			),
+		);
+		handlePlacedPathTile(1, 2, false);
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
+		expect(guard.patrolArea.tiles.length).toBeGreaterThan(1);
+		expect(entertainer.patrolArea.tiles.length).toBeGreaterThan(1);
 	});
 });
 
@@ -267,6 +343,25 @@ describe("handleBoughtLandTile", () => {
 		handleBoughtLandTile(2, 2);
 		ctx.runAllTimers();
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+	});
+
+	it("normalises a hired gardener whose action arrived with cleanup orders", () => {
+		handymenEnabledStore.set(true);
+		const staff: Staff[] = [];
+		ctx.onStaffHire = function onStaffHire() {
+			const id = 250 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "handyman", HANDYMAN_ORDERS_CLEANUP));
+			return id;
+		};
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ "2,2": { surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true } } },
+				{ staff: staff },
+			),
+		);
+		handleBoughtLandTile(2, 2);
+		expect(staff[0].orders).toBe(HANDYMAN_ORDERS_GARDENING);
 	});
 
 	it("falls back to the nearest placeable tile when the garden tile is obstructed", () => {
@@ -472,6 +567,49 @@ describe("auto mechanics for adjacent ride exits", () => {
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
 	});
 
+	it("marks mechanic reconciliation dirty while an earlier pass is running", () => {
+		mechanicsEnabledStore.set(true);
+		ctx.deferActions = true;
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ "2,2": pathTile() },
+				{
+					rides: [fakeRide("ride", [{ exit: { x: 32, y: 64, z: 16, direction: 0 } as never }])],
+					staff: [],
+				},
+			),
+		);
+		handlePlacedPathTile(2, 2, false);
+		handlePlacedPathTile(2, 2, false);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+		ctx.runAllActionCallbacks();
+		ctx.deferActions = false;
+		ctx.runAllActionCallbacks();
+		ctx.runAllTimers();
+	});
+
+	it("ignores a stale mechanic reconciliation after auto areas reset", () => {
+		mechanicsEnabledStore.set(true);
+		ctx.deferActions = true;
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ "2,2": pathTile() },
+				{
+					rides: [fakeRide("ride", [{ exit: { x: 32, y: 64, z: 16, direction: 0 } as never }])],
+					staff: [],
+				},
+			),
+		);
+		handlePlacedPathTile(2, 2, false);
+		resetAutoAreas();
+		ctx.runAllActionCallbacks();
+		ctx.deferActions = false;
+		ctx.runAllActionCallbacks();
+		ctx.runAllTimers();
+	});
+
 	it("does not hire when mechanics are disabled", () => {
 		mechanicsEnabledStore.set(false);
 		setGameMap(
@@ -491,6 +629,19 @@ describe("auto mechanics for adjacent ride exits", () => {
 		handlePlacedPathTile(2, 2, false);
 		ctx.runAllTimers();
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
+	});
+
+	it("ignores stations without an exit", () => {
+		mechanicsEnabledStore.set(true);
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ "2,2": pathTile() },
+				{ rides: [fakeRide("ride", [{}])], staff: [] },
+			),
+		);
+		handlePlacedPathTile(2, 2, false);
+		expect(ctx.actions).toHaveLength(0);
 	});
 
 	it("does not hire when the exit already has a mechanic assigned", () => {
@@ -772,5 +923,161 @@ describe("automatic hire lifecycle", () => {
 		setGameMap(fakeMap({ x: 16, y: 16 }, { "1,1": pathTile() }, { staff: [] }));
 		handlePlacedPathTile(1, 1, false);
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
+	});
+
+	it("moves a new gardener from queue tiles to a bare work tile in their area", () => {
+		handymenEnabledStore.set(true);
+		handymenMowerTilesPerStaffStore.set(4);
+		ctx.deferActions = true;
+		const staff: Staff[] = [];
+		ctx.onStaffHire = function onStaffHire(args) {
+			const id = 750 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "handyman", (args.staffOrders as number) ?? 0));
+			return id;
+		};
+		const tiles: { [key: string]: FakeTileSpec } = {
+			"2,2": { surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true } },
+			"2,3": { surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true } },
+			"2,4": { surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true } },
+		};
+		setGameMap(fakeMap({ x: 16, y: 16 }, tiles, { staff: staff }));
+		handleBoughtLandTile(2, 2);
+		handleBoughtLandTile(2, 3);
+		handleBoughtLandTile(2, 4);
+		tiles["2,2"] = { ...tiles["2,2"], footpaths: [{ baseZ: 0, isQueue: true }] };
+		tiles["2,3"] = { ...tiles["2,3"], footpaths: [{ baseZ: 0, isQueue: true }] };
+		ctx.runAllActionCallbacks();
+		ctx.deferActions = false;
+		ctx.runAllActionCallbacks();
+		ctx.runAllTimers();
+
+		const drop = ctx.actionsOfType("peeppickup").findLast((a) => 2 === a.args.type);
+		expect([drop?.args.x, drop?.args.y]).toEqual([2 * 32 + 16, 4 * 32 + 16]);
+		expect(isAutoHireInFlight()).toBe(false);
+	});
+
+	it("does not teleport when a queued gardening tile has no safe fallback", () => {
+		handymenEnabledStore.set(true);
+		ctx.deferActions = true;
+		const staff: Staff[] = [];
+		ctx.onStaffHire = function onStaffHire(args) {
+			const id = 760 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "handyman", (args.staffOrders as number) ?? 0));
+			return id;
+		};
+		const tiles: { [key: string]: FakeTileSpec } = {
+			"2,2": { surface: { baseHeight: 0, surfaceStyle: 3, hasOwnership: true } },
+		};
+		setGameMap(fakeMap({ x: 16, y: 16 }, tiles, { staff: staff }));
+		handleBoughtLandTile(2, 2);
+		tiles["2,2"] = {
+			...tiles["2,2"],
+			footpaths: [{ baseZ: 0, isQueue: true }],
+			others: ["small_scenery"],
+		};
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		ctx.runAllActionCallbacks();
+		ctx.deferActions = false;
+		ctx.runAllActionCallbacks();
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("peeppickup")).toHaveLength(0);
+		expect(isAutoHireInFlight()).toBe(false);
+	});
+
+	it("uses the nearest level in a pending path area when the trigger is obstructed", () => {
+		handymenEnabledStore.set(true);
+		ctx.deferActions = true;
+		const staff: Staff[] = [];
+		ctx.onStaffHire = function onStaffHire(args) {
+			const id = 800 + staff.length;
+			staff.push(fakeStaffWithPatrol(id, "handyman", (args.staffOrders as number) ?? 0));
+			return id;
+		};
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"1,1": { ...pathTile(24), others: ["small_scenery"] },
+					"1,2": pathTile(24),
+				},
+				{ staff: staff },
+			),
+		);
+		handlePlacedPathTile(1, 1, false);
+		handlePlacedPathTile(1, 2, false);
+		ctx.runAllActionCallbacks();
+		ctx.deferActions = false;
+		ctx.runAllActionCallbacks();
+		ctx.runAllTimers();
+
+		const drop = ctx.actionsOfType("peeppickup").findLast((a) => 2 === a.args.type);
+		expect(drop?.args.x).toBe(1 * 32 + 16);
+		expect(drop?.args.y).toBe(2 * 32 + 16);
+		expect(drop?.args.z).toBe(24);
+	});
+
+	it("enlarges a pending area without a live member while its hire is delayed", () => {
+		handymenEnabledStore.set(true);
+		ctx.deferActions = true;
+		setGameMap(fakeMap({ x: 16, y: 16 }, { "1,1": pathTile(), "1,2": pathTile() }, { staff: [] }));
+		handlePlacedPathTile(1, 1, false);
+		handlePlacedPathTile(1, 2, false);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+		ctx.runAllActionCallbacks();
+		ctx.deferActions = false;
+		ctx.runAllActionCallbacks();
+		ctx.runAllTimers();
+	});
+
+	it("ignores an enabled path group when no footpath level exists", () => {
+		handymenEnabledStore.set(true);
+		setGameMap(fakeMap({ x: 16, y: 16 }, {}, { staff: [] }));
+		handlePlacedPathTile(1, 1, false);
+		expect(ctx.actions).toHaveLength(0);
+	});
+
+	it("reports delayed hires as in flight and ignores their stale callbacks after reset", () => {
+		handymenEnabledStore.set(true);
+		ctx.deferActions = true;
+		setGameMap(fakeMap({ x: 16, y: 16 }, { "1,1": pathTile() }, { staff: [] }));
+		handlePlacedPathTile(1, 1, false);
+		expect(isAutoHireInFlight()).toBe(true);
+
+		resetAutoAreas();
+		ctx.runAllActionCallbacks();
+		expect(isAutoHireInFlight()).toBe(false);
+	});
+
+	it("reports a failed hire without error detail", () => {
+		handymenEnabledStore.set(true);
+		ctx.actionResult = { error: 1 };
+		setGameMap(fakeMap({ x: 16, y: 16 }, { "1,1": pathTile() }, { staff: [] }));
+		handlePlacedPathTile(1, 1, false);
+		expect(statusTextStore.get()).not.toBe("");
+	});
+
+	it("reports a hired member that cannot be found in the roster", () => {
+		handymenEnabledStore.set(true);
+		ctx.actionResult = { peep: 999 } as GameActionResult;
+		setGameMap(fakeMap({ x: 16, y: 16 }, { "1,1": pathTile() }, { staff: [] }));
+		handlePlacedPathTile(1, 1, false);
+		expect(statusTextStore.get()).toContain("could not find");
+	});
+
+	it("skips auto assignment when the hired member abruptly disappears", () => {
+		handymenEnabledStore.set(true);
+		let rosterReads = 0;
+		setGameMap({
+			...fakeMap({ x: 16, y: 16 }, { "1,1": pathTile() }, { staff: [] }),
+			getAllEntities(): Staff[] {
+				if (rosterReads++ === 1) {
+					throw new Error("roster unavailable");
+				}
+				return [];
+			},
+		} as unknown as GameMap);
+		handlePlacedPathTile(1, 1, false);
+		expect(statusTextStore.get()).toContain("roster unavailable");
 	});
 });

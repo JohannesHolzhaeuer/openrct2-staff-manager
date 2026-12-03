@@ -16,10 +16,12 @@ import {
 } from "../src/staff";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	cleanupAreaSizesStore,
 	entertainersAssignedStore,
 	entertainersEnabledStore,
 	entertainersHiredStore,
 	entertainersNeededStore,
+	gardenAreaSizesStore,
 	guardsAssignedStore,
 	guardsEnabledStore,
 	guardsHiredStore,
@@ -36,7 +38,10 @@ import {
 	mechanicsEnabledStore,
 	mechanicsHiredStore,
 	mechanicsNeededStore,
+	pathTilesCountStore,
+	plainPathAreaSizesStore,
 	progressStore,
+	queueTilesCountStore,
 	rideExitCountStore,
 	statusTextStore,
 } from "../src/store";
@@ -76,6 +81,18 @@ beforeEach(() => {
 	handymenTilesPerStaffStore.set(2);
 	guardsTilesPerStaffStore.set(2);
 	handymenMowerTilesPerStaffStore.set(2);
+	pathTilesCountStore.set(0);
+	queueTilesCountStore.set(0);
+	cleanupAreaSizesStore.set([]);
+	plainPathAreaSizesStore.set([]);
+	gardenAreaSizesStore.set([]);
+	rideExitCountStore.set(0);
+	handymenCleanupNeededStore.set(0);
+	handymenGardeningNeededStore.set(0);
+	guardsNeededStore.set(0);
+	entertainersNeededStore.set(0);
+	mechanicsNeededStore.set(0);
+	adjustStaffCounts();
 });
 
 afterEach(() => {
@@ -185,6 +202,22 @@ describe("adjustStaffCounts", () => {
 		expect(fires.map((f) => f.args.id)).toEqual([1, 2]);
 	});
 
+	it("skips staff without ids while sorting surplus handymen", () => {
+		const staff = [1, 2].map(() => {
+			// eslint-disable-next-line unicorn/no-null -- invalid staff ids are ignored by fire collection.
+			return { ...fakeStaff(1, "handyman", HANDYMAN_ORDERS_CLEANUP), id: null } as unknown as Staff;
+		});
+		setGameMap(fakeMap({ x: 8, y: 8 }, {}, { staff: staff }));
+		handymenCleanupNeededStore.set(0);
+		handymenGardeningNeededStore.set(0);
+		guardsNeededStore.set(0);
+		entertainersNeededStore.set(0);
+		mechanicsNeededStore.set(0);
+		adjustStaffCounts();
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
+	});
+
 	it("combines hires and fires across all staff types", () => {
 		setGameMap(
 			fakeMap(
@@ -220,6 +253,22 @@ describe("adjustStaffCounts", () => {
 			STAFF_TYPE_ID_ENTERTAINER,
 		]);
 		expect(fires.map((f) => f.args.id)).toEqual([2]);
+	});
+
+	it.each([
+		{ result: { error: 1, errorTitle: "title only" }, expected: "title only" },
+		{ result: { error: 2 }, expected: "Staff action 2 failed" },
+	])("reports adjustment failures without a message ($expected)", ({ result, expected }) => {
+		handymenCleanupNeededStore.set(1);
+		handymenGardeningNeededStore.set(0);
+		guardsNeededStore.set(0);
+		entertainersNeededStore.set(0);
+		mechanicsNeededStore.set(0);
+		ctx.actionResult = result;
+		adjustStaffCounts();
+		assignStaff();
+		expect(statusTextStore.get()).toContain("1 staff action error(s)");
+		expect(statusTextStore.get()).toContain(expected);
 	});
 });
 
@@ -489,6 +538,116 @@ describe("assignStaff (manual mechanics)", () => {
 		expect(mechanics.length).toBeGreaterThan(0);
 	});
 
+	it("uses a nearby placeable path when the exit front is obstructed", () => {
+		handymenEnabledStore.set(false);
+		guardsEnabledStore.set(false);
+		entertainersEnabledStore.set(false);
+		rideExitCountStore.set(1);
+		const mechanic = { ...fakeStaff(1, "mechanic"), x: 0, y: 0 };
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"0,0": pathTile(),
+					"2,2": pathTile(),
+					"2,3": { ...pathTile(), others: ["small_scenery"] },
+				},
+				{
+					rides: [
+						fakeRide("shop", []),
+						fakeRide("ride", [
+							{ exit: undefined },
+							{ exit: { x: 64, y: 64, z: 16, direction: 1 } as never },
+						]),
+					],
+					staff: [mechanic],
+				},
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		expect([
+			rideExitCountStore.get(),
+			mechanicsEnabledStore.get(),
+			mechanicsNeededStore.get(),
+		]).toEqual([1, true, 1]);
+		assignStaff();
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("peeppickup").length).toBeGreaterThan(0);
+		expect(mechanic.patrolArea.tiles).toHaveLength(2);
+	});
+
+	it("leaves a mechanic in place when no safe teleport target exists", () => {
+		handymenEnabledStore.set(false);
+		guardsEnabledStore.set(false);
+		entertainersEnabledStore.set(false);
+		rideExitCountStore.set(1);
+		const mechanic = { ...fakeStaff(1, "mechanic"), x: 0, y: 0 };
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"0,0": { ...pathTile(), others: ["small_scenery"] },
+					"2,2": { ...pathTile(), others: ["small_scenery"] },
+					"2,3": { ...pathTile(), others: ["small_scenery"] },
+				},
+				{ rides: [exitRide(2, 2)], staff: [mechanic] },
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		expect([
+			rideExitCountStore.get(),
+			mechanicsEnabledStore.get(),
+			mechanicsNeededStore.get(),
+		]).toEqual([1, true, 1]);
+		assignStaff();
+		ctx.runAllTimers();
+		expect(ctx.actionsOfType("peeppickup")).toHaveLength(0);
+		expect(mechanic.patrolArea.tiles).toHaveLength(2);
+	});
+
+	it("does not move a busy mechanic onto a valid exit front", () => {
+		handymenEnabledStore.set(false);
+		guardsEnabledStore.set(false);
+		entertainersEnabledStore.set(false);
+		const mechanic = { ...fakeStaff(1, "mechanic"), x: 9 * 32, y: 9 * 32 };
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ "2,2": pathTile(), "2,3": pathTile() },
+				{ rides: [exitRide(2, 2)], staff: [mechanic] },
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		assignStaff();
+		ctx.runAllTimers();
+		expect(mechanic.patrolArea.tiles).toHaveLength(2);
+		expect(ctx.actionsOfType("peeppickup")).toHaveLength(0);
+	});
+
+	it("keeps a valid mechanic patrol when the mechanic has no entity id", () => {
+		handymenEnabledStore.set(false);
+		guardsEnabledStore.set(false);
+		entertainersEnabledStore.set(false);
+		// eslint-disable-next-line unicorn/no-null -- missing ids must not enqueue a pickup.
+		const mechanic = { ...fakeStaff(1, "mechanic"), id: null } as unknown as Staff;
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ "0,0": pathTile(), "2,2": pathTile(), "2,3": pathTile() },
+				{ rides: [exitRide(5, 5), exitRide(2, 2)], staff: [mechanic] },
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		assignStaff();
+		ctx.runAllTimers();
+		expect(mechanic.patrolArea.tiles).toHaveLength(2);
+		expect(ctx.actionsOfType("peeppickup")).toHaveLength(0);
+	});
+
 	it("leaves mechanics unassigned when the hired count does not match the needed count", () => {
 		handymenEnabledStore.set(false);
 		guardsEnabledStore.set(false);
@@ -590,6 +749,60 @@ describe("adjustAndAssignAutoMechanics", () => {
 		// No new hire needed; the free mechanic's patrol area gets the exit+front.
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
 		expect(freeMechanic.patrolArea.tiles.length).toBe(2);
+	});
+
+	it("teleports an idle free mechanic and skips a missing entity id", () => {
+		mechanicsEnabledStore.set(true);
+		const { rides, tiles } = exitWithFront(2, 2);
+		const pathTiles = {
+			...tiles,
+			"0,0": {
+				surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+				footpaths: [{ baseZ: 16 }],
+			},
+		};
+		const freeMechanic = fakeStaff(1, "mechanic");
+		setGameMap(fakeMap({ x: 16, y: 16 }, pathTiles, { rides: rides, staff: [freeMechanic] }));
+		adjustAndAssignAutoMechanics(() => undefined);
+		ctx.runAllTimers();
+		expect(freeMechanic.patrolArea.tiles).toHaveLength(2);
+		expect(ctx.actionsOfType("peeppickup").length).toBeGreaterThan(0);
+
+		// eslint-disable-next-line unicorn/no-null -- missing ids must not enqueue a pickup.
+		const withoutId = { ...fakeStaff(2, "mechanic"), id: null } as unknown as Staff;
+		setGameMap(fakeMap({ x: 16, y: 16 }, pathTiles, { rides: rides, staff: [withoutId] }));
+		adjustAndAssignAutoMechanics(() => undefined);
+		ctx.runAllTimers();
+		expect(withoutId.patrolArea.tiles).toHaveLength(2);
+	});
+
+	it("keeps hire completion balanced while errors accumulate", () => {
+		mechanicsEnabledStore.set(true);
+		const first = exitWithFront(2, 2);
+		const second = exitWithFront(6, 6);
+		const third = exitWithFront(10, 10);
+		const fourth = exitWithFront(12, 4);
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ ...first.tiles, ...second.tiles, ...third.tiles, ...fourth.tiles },
+				{ rides: [...first.rides, ...second.rides, ...third.rides, ...fourth.rides], staff: [] },
+			),
+		);
+		const callbacks: ((result: GameActionResult) => void)[] = [];
+		ctx.executeAction = (_action, _args, callback): void => {
+			callbacks.push(callback);
+		};
+		adjustAndAssignAutoMechanics(() => undefined);
+		expect(callbacks).toHaveLength(4);
+		callbacks[0]({ error: 1, errorMessage: "message" });
+		callbacks[1]({ error: 1, errorTitle: "title" });
+		callbacks[2]({ error: 1 });
+		callbacks[3]({ error: 0 });
+		assignStaff();
+		ctx.runAllTimers();
+		expect(statusTextStore.get()).toContain("3 staff action error(s)");
+		expect(statusTextStore.get()).toContain("message");
 	});
 
 	it("hires the shortfall when there are more needing exits than free mechanics", () => {

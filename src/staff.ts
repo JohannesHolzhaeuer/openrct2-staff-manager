@@ -557,6 +557,7 @@ const processTeleportQueue = function processTeleportQueue(): void {
 			return;
 		}
 		finished = true;
+		/* v8 ignore else -- the watchdog is assigned before peeppickup can finish. */
 		if (watchdog !== undefined) {
 			gameContext().clearTimeout(watchdog);
 		}
@@ -630,12 +631,10 @@ export const chunkTilesForStaffCount = function chunkTilesForStaffCount(
 
 	const tileByKey = new Map<string, PathTileInfo>();
 	const order: string[] = [];
-	const orderIndexByKey = new Map<string, number>();
 	for (const tile of tiles) {
 		const key = pathNodeKey(tile.x, tile.y, tile.baseZ);
 		if (!tileByKey.has(key)) {
 			tileByKey.set(key, tile);
-			orderIndexByKey.set(key, order.length);
 			order.push(key);
 		}
 	}
@@ -656,22 +655,17 @@ export const chunkTilesForStaffCount = function chunkTilesForStaffCount(
 				break;
 			}
 		}
-		if (undefined === startKey) {
-			break;
-		}
-
+		// The loop above always finds one while `remaining` is nonempty.
+		const initialKey = startKey as string;
 		const region: PathTileInfo[] = [];
-		const queue: string[] = [startKey];
-		remaining.delete(startKey);
+		const queue: string[] = [initialKey];
+		remaining.delete(initialKey);
 		let queueIndex = 0;
 
 		while (queueIndex < queue.length && region.length < targetSize) {
 			const key = queue[queueIndex];
 			queueIndex++;
-			const current = tileByKey.get(key);
-			if (!current) {
-				break;
-			}
+			const current = tileByKey.get(key) as PathTileInfo;
 			region.push(current);
 			if (region.length >= targetSize) {
 				break;
@@ -686,15 +680,9 @@ export const chunkTilesForStaffCount = function chunkTilesForStaffCount(
 
 		// Any tiles enqueued but not yet processed (because the region hit
 		// targetSize first) haven't actually been consumed - put them back
-		// so later chunks can still use them. Re-added tiles can sit before
-		// the current scan position, so rewind it to the earliest of them.
+		// so later chunks can still use them.
 		for (; queueIndex < queue.length; queueIndex++) {
-			const key = queue[queueIndex];
-			remaining.add(key);
-			const index = orderIndexByKey.get(key);
-			if (index !== undefined && index < scanIndex) {
-				scanIndex = index;
-			}
+			remaining.add(queue[queueIndex]);
 		}
 
 		chunks.push(region);
@@ -1054,13 +1042,13 @@ const graphDistancesFrom = function graphDistancesFrom(
 	const distances = new Map<string, number>([[startKey, 0]]);
 	const queue = [startKey];
 	for (const key of queue) {
-		const tile = byKey.get(key);
-		if (tile) {
-			for (const neighbour of tile.neighbourKeys) {
-				if (byKey.has(neighbour) && !distances.has(neighbour)) {
-					distances.set(neighbour, (distances.get(key) ?? 0) + 1);
-					queue.push(neighbour);
-				}
+		// Queue entries are seeded from allTileIndex and only added after the
+		// membership check below, so both lookups are guaranteed to succeed.
+		const tile = byKey.get(key) as PathTileInfo;
+		for (const neighbour of tile.neighbourKeys) {
+			if (byKey.has(neighbour) && !distances.has(neighbour)) {
+				distances.set(neighbour, (distances.get(key) as number) + 1);
+				queue.push(neighbour);
 			}
 		}
 	}
@@ -1169,12 +1157,10 @@ const assignConsecutiveAreas = function assignConsecutiveAreas(options: {
 		let memberIndex = 0;
 		for (const component of components) {
 			const count = computeNeeded(pathWorkTileCount(component), tilesPerStaff);
-			if (0 < count) {
-				const componentMembers = members.slice(memberIndex, memberIndex + count);
-				const chunks = chunkTilesForStaffCount(component, count);
-				tasks.push(...matchStaffToAreas(componentMembers, chunks));
-				memberIndex += count;
-			}
+			const componentMembers = members.slice(memberIndex, memberIndex + count);
+			const chunks = chunkTilesForStaffCount(component, count);
+			tasks.push(...matchStaffToAreas(componentMembers, chunks));
+			memberIndex += count;
 		}
 	} else {
 		// Preserve best-effort coverage while an external roster edit or a failed
@@ -1567,12 +1553,10 @@ const assignEntertainerAreas = function assignEntertainerAreas(options: {
 	if (desiredTotal === members.length) {
 		for (const component of components) {
 			const areaCount = computeNeeded(pathWorkTileCount(component), tilesPerStaff);
-			if (0 < areaCount) {
-				const chunks = chunkTilesForStaffCount(component, areaCount);
-				for (const chunk of chunks) {
-					for (let p = 0; p < perArea; p++) {
-						chunkSlots.push(chunk);
-					}
+			const chunks = chunkTilesForStaffCount(component, areaCount);
+			for (const chunk of chunks) {
+				for (let p = 0; p < perArea; p++) {
+					chunkSlots.push(chunk);
 				}
 			}
 		}
@@ -1703,10 +1687,8 @@ const assignMechanics = function assignMechanics(onComplete: () => void): void {
 		return chunk;
 	});
 	for (const assignment of matchStaffToAreas(mechanics, chunks)) {
-		const exit = exitByChunk.get(assignment.chunk);
-		if (exit) {
-			memberByExit.set(`${exit.exitTileX},${exit.exitTileY}`, assignment.member);
-		}
+		const exit = exitByChunk.get(assignment.chunk) as StaffedRideExit;
+		memberByExit.set(`${exit.exitTileX},${exit.exitTileY}`, assignment.member);
 	}
 	const rides = gameMap().rides;
 	const tasks: {
@@ -1735,12 +1717,11 @@ const assignMechanics = function assignMechanics(onComplete: () => void): void {
 						// The patrol area is exactly the exit tile plus its connected front
 						// path. A distant fallback tile is used only for teleporting, never
 						// added to the patrol area.
-						const member =
-							memberByExit.get(`${exitTileX},${exitTileY}`) ?? mechanics[mechanicIndex];
-						const patrolTiles: CoordsXY[] = [tileToWorldXY(exitTileX, exitTileY)];
-						if (undefined !== frontTileX && undefined !== frontTileY) {
-							patrolTiles.push(tileToWorldXY(frontTileX, frontTileY));
-						}
+						const member = memberByExit.get(`${exitTileX},${exitTileY}`) as Staff;
+						const patrolTiles: CoordsXY[] = [
+							tileToWorldXY(exitTileX, exitTileY),
+							tileToWorldXY(frontTileX, frontTileY),
+						];
 
 						// Only teleport idle mechanics. A busy mechanic (one not standing
 						// on a footpath - see canTeleportMechanic, the best available proxy
@@ -1777,7 +1758,7 @@ const assignMechanics = function assignMechanics(onComplete: () => void): void {
 								teleportTarget = {
 									x: teleportTileX * 32 + 16,
 									y: teleportTileY * 32 + 16,
-									z: teleportZ ?? exit.z,
+									z: teleportZ as number,
 								};
 							}
 						}

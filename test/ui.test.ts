@@ -2,11 +2,23 @@ import { FakeContext, fakeObjects } from "./fake-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	autoEnabledStore,
+	entertainersEnabledStore,
+	entertainersIncludeQueueStore,
+	entertainersPerAreaStore,
+	entertainersTilesPerStaffStore,
+	guardsEnabledStore,
+	guardsTilesPerStaffStore,
 	handymenAssignedStore,
+	handymenEnabledStore,
 	handymenHiredStore,
+	handymenMowerTilesPerStaffStore,
+	handymenTilesPerStaffStore,
 	hasRanAdjustAndAssignStore,
+	mechanicsEnabledStore,
 	parkEntranceInfoStore,
+	scanInProgressStore,
 	statusTextStore,
+	tilesCalculatedStore,
 } from "../src/store";
 import { fakeMap, fakeStaffWithPatrol } from "./fake-map";
 import {
@@ -166,7 +178,7 @@ const visitWidgets = function visitWidgets(
 	}
 	const widget = root as Record<string, unknown>;
 	visit(widget);
-	if (Array.isArray(widget.content)) {
+	if ("content" in widget) {
 		visitWidgets(widget.content, visit);
 	}
 };
@@ -184,18 +196,19 @@ const textValue = function textValue(value: unknown): unknown {
 };
 
 const findWidget = function findWidget(text: string): Record<string, unknown> | undefined {
+	return findWidgets(text)[0];
+};
+
+const findWidgets = function findWidgets(text: string): Record<string, unknown>[] {
+	const result: Record<string, unknown>[] = [];
 	for (const window of openedWindows) {
-		let found: Record<string, unknown> | undefined = undefined;
 		visitWidgets(window, (widget) => {
 			if (textValue(widget.text) === text) {
-				found = widget;
+				result.push(widget);
 			}
 		});
-		if (found) {
-			return found;
-		}
 	}
-	return undefined;
+	return result;
 };
 
 const clickButton = function clickButton(text: string): void {
@@ -209,6 +222,8 @@ const clickButton = function clickButton(text: string): void {
 beforeEach(() => {
 	resetStaffSettingsForTests();
 	hasRanAdjustAndAssignStore.set(false);
+	scanInProgressStore.set(false);
+	statusTextStore.set("");
 	openedWindows.length = 0;
 	testGlobal.ui = { width: 800, height: 600 };
 	ctx = new FakeContext();
@@ -276,6 +291,9 @@ describe("openWindow", () => {
 		expect(openedWindows).toHaveLength(2);
 		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
 
+		// Reopening focuses the existing confirmation instead of stacking windows.
+		clickButton("Adjust and assign");
+		expect(openedWindows).toHaveLength(2);
 		clickButton("Fire 1 and adjust");
 		expect(ctx.actionsOfType("stafffire")).toHaveLength(1);
 	});
@@ -306,6 +324,85 @@ describe("openWindow", () => {
 		unsubscribe();
 		expect(openedWindows).toHaveLength(1);
 		expect(statuses.some((value) => value.includes("hire 0, fire 0"))).toBe(true);
+	});
+
+	it("updates every enabled toggle, density spinner and queue setting", async () => {
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+
+		const enabledCheckboxes: Record<string, unknown>[] = [];
+		visitWidgets(openedWindows[0], (widget) => {
+			if ("isChecked" in widget && typeof widget.onChange === "function") {
+				enabledCheckboxes.push(widget);
+			}
+		});
+		expect(enabledCheckboxes).toHaveLength(5);
+		for (const widget of enabledCheckboxes) {
+			(widget.onChange as (checked: boolean) => void)(false);
+		}
+		expect(handymenEnabledStore.get()).toBe(false);
+		expect(guardsEnabledStore.get()).toBe(false);
+		expect(mechanicsEnabledStore.get()).toBe(false);
+		expect(entertainersEnabledStore.get()).toBe(false);
+
+		const spinners: Record<string, unknown>[] = [];
+		visitWidgets(openedWindows[0], (widget) => {
+			if (widget.minimum === 0 && widget.maximum === 999) {
+				spinners.push(widget);
+			}
+		});
+		expect(spinners).toHaveLength(5);
+		for (const spinner of spinners) {
+			(spinner.onChange as (value: number) => void)(37);
+		}
+		expect(handymenTilesPerStaffStore.get()).toBe(37);
+		expect(handymenMowerTilesPerStaffStore.get()).toBe(37);
+		expect(guardsTilesPerStaffStore.get()).toBe(37);
+		expect(entertainersTilesPerStaffStore.get()).toBe(37);
+		expect(entertainersPerAreaStore.get()).toBe(37);
+
+		const queue = findWidget("Queue");
+		expect(queue?.onChange).toBeTypeOf("function");
+		const onQueueChanged = queue?.onChange as (checked: boolean) => void;
+		onQueueChanged(false);
+		expect(entertainersIncludeQueueStore.get()).toBe(false);
+	});
+
+	it("shows scan status and skips a second scan while one is active", async () => {
+		tilesCalculatedStore.set(false);
+		scanInProgressStore.set(true);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		expect(findWidget("Scanning the park...")).toBeDefined();
+		statusTextStore.set("Custom status");
+		expect(findWidget("Custom status")).toBeDefined();
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("ignores adjustment requests during busy states", async () => {
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		scanInProgressStore.set(true);
+		clickButton("Adjust and assign");
+		expect(openedWindows).toHaveLength(1);
+		expect(ctx.actions).toHaveLength(0);
+	});
+
+	it("re-checks the busy state after a destructive confirmation", async () => {
+		setGameMap(
+			fakeMap(
+				{ x: 1, y: 1 },
+				{},
+				{ staff: [fakeStaffWithPatrol(1, "handyman", 0, [{ x: 0, y: 0 }])] },
+			),
+		);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		clickButton("Adjust and assign");
+		scanInProgressStore.set(true);
+		clickButton("Fire 1 and adjust");
+		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
+		clickButton("Cancel");
 	});
 
 	it("maps staffing differences to stat colours", async () => {

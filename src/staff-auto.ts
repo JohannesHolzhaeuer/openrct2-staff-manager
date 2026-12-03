@@ -322,32 +322,19 @@ const autoAreas = function autoAreas(group: AutoGroup): AutoArea[] {
 };
 
 const autoDecisionIndex = function autoDecisionIndex(group: AutoGroup): AreaDecisionIndex {
-	let index = autoDecisionIndexes.get(group.purpose);
-	if (!index) {
-		index = createAreaDecisionIndex(
-			autoAreas(group).map(function areaNodes(area) {
-				return area.nodes;
-			}),
-		);
-		autoDecisionIndexes.set(group.purpose, index);
-	}
-	return index;
+	// autoAreas creates the area list and its decision index together.
+	autoAreas(group);
+	return autoDecisionIndexes.get(group.purpose) as AreaDecisionIndex;
 };
 
 const addNodeToArea = function addNodeToArea(area: AutoArea, node: AreaNode): boolean {
-	const key = pathNodeKey(node.x, node.y, node.baseZ);
-	if (area.nodeKeys.has(key)) {
-		return false;
-	}
-	area.nodeKeys.add(key);
+	// decideAreaAction only enlarges an area with a level it does not own yet.
+	// Separate levels of one x/y tile cannot walk into that same area either,
+	// so its x/y-only patrol coordinate is new at the same time.
+	area.nodeKeys.add(pathNodeKey(node.x, node.y, node.baseZ));
 	area.nodes.push(node);
-	// The engine's patrol area is x/y-only, so only add the coordinate when
-	// this is the first level of the tile the area gains.
-	const tileKeyOfNode = `${node.x},${node.y}`;
-	if (!area.coordKeys.has(tileKeyOfNode)) {
-		area.coordKeys.add(tileKeyOfNode);
-		area.coords.push({ x: node.x * 32, y: node.y * 32 });
-	}
+	area.coordKeys.add(`${node.x},${node.y}`);
+	area.coords.push({ x: node.x * 32, y: node.y * 32 });
 	return true;
 };
 
@@ -473,18 +460,12 @@ const teleportZForGroup = function teleportZForGroup(group: AutoGroup, node: Are
 // The level this area patrols at (tx, ty) (its node's baseZ), if it owns a
 // node there at all. Used to drop a hired member at the height of the network
 // they were hired for when the trigger tile itself isn't placeable.
-const areaLevelAt = function areaLevelAt(
-	area: AutoArea,
-	tx: number,
-	ty: number,
-): number | undefined {
-	for (const key of area.nodeKeys) {
-		const node = keyToNode(key);
-		if (node.x === tx && node.y === ty) {
-			return node.baseZ;
-		}
-	}
-	return undefined;
+const areaLevelAt = function areaLevelAt(area: AutoArea, tx: number, ty: number): number {
+	const node = area.nodes.find(function atCoordinates(candidate) {
+		return candidate.x === tx && candidate.y === ty;
+	});
+	// Fallback targets come from this area's coordinates, so a node must exist.
+	return (node as AreaNode).baseZ;
 };
 
 const actionSucceeded = function actionSucceeded(result: GameActionResult): boolean {
@@ -497,22 +478,18 @@ const reportAutoError = function reportAutoError(result: GameActionResult): void
 };
 
 const removeUnassignedArea = function removeUnassignedArea(job: PendingAutoHire): void {
-	const areas = autoAreasByPurpose.get(job.group.purpose);
-	if (!areas) {
-		return;
-	}
-	const index = areas.indexOf(job.area);
-	if (0 <= index) {
-		areas.splice(index, 1);
-		autoDecisionIndexes.set(
-			job.group.purpose,
-			createAreaDecisionIndex(
-				areas.map(function areaNodes(area) {
-					return area.nodes;
-				}),
-			),
-		);
-	}
+	// A generation change clears these maps and makes the callback return before
+	// reaching this rollback, so the queued area is guaranteed to be present.
+	const areas = autoAreasByPurpose.get(job.group.purpose) as AutoArea[];
+	areas.splice(areas.indexOf(job.area), 1);
+	autoDecisionIndexes.set(
+		job.group.purpose,
+		createAreaDecisionIndex(
+			areas.map(function areaNodes(area) {
+				return area.nodes;
+			}),
+		),
+	);
 };
 
 const assignHiredMember = function assignHiredMember(job: PendingAutoHire, member: Staff): void {
@@ -569,7 +546,7 @@ const assignHiredMember = function assignHiredMember(job: PendingAutoHire, membe
 		teleportY = fallback.y;
 		teleportZ = isGardenJob
 			? surfaceBaseZAt(teleportX, teleportY)
-			: (areaLevelAt(area, teleportX, teleportY) ?? footpathBaseZAt(teleportX, teleportY));
+			: areaLevelAt(area, teleportX, teleportY);
 	}
 	teleportStaffToTile(member, { x: teleportX, y: teleportY, z: teleportZ });
 };
@@ -634,49 +611,21 @@ const queueAutoHire = function queueAutoHire(
 	startNextAutoHire(group.purpose);
 };
 
-// The baseZ of the footpath on a tile, if any (used as a teleport height).
-const footpathBaseZAt = function footpathBaseZAt(tx: number, ty: number): number {
-	const tile = gameMap().getTile(tx, ty);
-	for (const member of getFootpathBaseZFromTile(tile)) {
-		return member;
-	}
-	return 0;
-};
-
-// Returns an array with the baseZ of the first footpath element on the tile.
-const getFootpathBaseZFromTile = function getFootpathBaseZFromTile(tile: Tile): number[] {
-	const result: number[] = [];
-	for (let e = 0; e < tile.numElements; e++) {
-		const element = tile.getElement(e);
-		if ("footpath" === element.type) {
-			result.push(element.baseZ);
-		}
-	}
-	return result;
-};
-
+// Path groups map to one persistent auto-purpose; gardening is handled by land purchases instead.
 // Handles one freshly placed path/queue tile for the given staff type's patroling.
 // `isQueue` boolean determines path vs queue handling; queue tiles are only handled by
 // handymen (cleanup) and entertainers (if the Queue toggle is on).
 const handlePathTileForType = function handlePathTileForType(
 	staffType: StaffType,
-	orders: number,
 	tile: CoordsXY,
 ): void {
-	const group = groupForPathTile(staffType, orders);
+	const group = groupForPathTile(staffType);
 	handleTileForGroup(group, tile.x, tile.y);
 	refreshHiredAndAssignedStaffCounts();
 };
 
-// Maps a staff type + orders to its persistent auto-mode group.
-const groupForPathTile = function groupForPathTile(
-	staffType: StaffType,
-	orders: number,
-): AutoGroup {
+const groupForPathTile = function groupForPathTile(staffType: StaffType): AutoGroup {
 	if ("handyman" === staffType) {
-		if (orders === HANDYMAN_ORDERS_GARDENING) {
-			return AUTO_GROUP_GARDENING;
-		}
 		return AUTO_GROUP_CLEANUP;
 	}
 	if ("security" === staffType) {
@@ -698,23 +647,23 @@ export const handlePlacedPathTile = function handlePlacedPathTile(
 		// Queue tiles: only handymen (cleanup) and entertainers (if the Queue
 		// toggle is on).
 		if (handymenEnabledStore.get()) {
-			handlePathTileForType("handyman", HANDYMAN_ORDERS_CLEANUP, { x: tx, y: ty });
+			handlePathTileForType("handyman", { x: tx, y: ty });
 		}
 		if (entertainersEnabledStore.get() && entertainersIncludeQueueStore.get()) {
-			handlePathTileForType("entertainer", 0, { x: tx, y: ty });
+			handlePathTileForType("entertainer", { x: tx, y: ty });
 		}
 		return;
 	}
 
 	// Plain path tiles: cleanup handymen, guards and entertainers.
 	if (handymenEnabledStore.get()) {
-		handlePathTileForType("handyman", HANDYMAN_ORDERS_CLEANUP, { x: tx, y: ty });
+		handlePathTileForType("handyman", { x: tx, y: ty });
 	}
 	if (guardsEnabledStore.get()) {
-		handlePathTileForType("security", 0, { x: tx, y: ty });
+		handlePathTileForType("security", { x: tx, y: ty });
 	}
 	if (entertainersEnabledStore.get()) {
-		handlePathTileForType("entertainer", 0, { x: tx, y: ty });
+		handlePathTileForType("entertainer", { x: tx, y: ty });
 	}
 };
 

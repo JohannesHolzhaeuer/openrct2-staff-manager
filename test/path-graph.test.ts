@@ -69,4 +69,17 @@ describe("rideExitToPathTile", () => {
 		const result = rideExitToPathTile({ x: 32, y: 32, z: 100, direction: 2 });
 		expect(result).toEqual({ x: 2, y: 1, z: 100 });
 	});
+
+	it("falls back to the northern offset for an invalid direction", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 8, y: 8 },
+				{
+					"2,1": { footpaths: [{ baseZ: 100 }] },
+				},
+			),
+		);
+		const result = rideExitToPathTile({ x: 64, y: 64, z: 100, direction: 99 as Direction });
+		expect(result).toEqual({ x: 2, y: 1, z: 100 });
+	});
 });

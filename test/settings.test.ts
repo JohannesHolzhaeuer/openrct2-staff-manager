@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { guardsEnabledStore, guardsTilesPerStaffStore } from "../src/store";
 import { hydrateStaffSettings, resetStaffSettingsForTests } from "../src/settings";
 import { resetGameContext, setGameContext } from "../src/game";
 import { FakeContext } from "./fake-context";
-import { guardsTilesPerStaffStore } from "../src/store";
 
 let ctx: FakeContext = new FakeContext();
 
@@ -37,10 +37,42 @@ describe("staff settings persistence", () => {
 		expect(guardsTilesPerStaffStore.get()).toBe(16);
 	});
 
+	it("hydrates only once", () => {
+		ctx.settings.set("staffManager.settings.v2.guardDensity", 42);
+		hydrateStaffSettings();
+		ctx.settings.set("staffManager.settings.v2.guardDensity", 63);
+		hydrateStaffSettings();
+		expect(guardsTilesPerStaffStore.get()).toBe(42);
+	});
+
+	it("hydrates valid booleans and ignores invalid stored types", () => {
+		ctx.settings.set("staffManager.settings.v2.guardsEnabled", false);
+		ctx.settings.set("staffManager.settings.v2.entertainersEnabled", "yes");
+		hydrateStaffSettings();
+		expect(guardsEnabledStore.get()).toBe(false);
+	});
+
+	it("falls back when shared storage cannot be read", () => {
+		ctx.getSetting = () => {
+			throw new Error("storage unavailable");
+		};
+		expect(() => hydrateStaffSettings()).not.toThrow();
+		expect(guardsTilesPerStaffStore.get()).toBe(16);
+	});
+
 	it("persists subsequent changes with the versioned key", () => {
 		hydrateStaffSettings();
 		guardsTilesPerStaffStore.set(27);
 		expect(ctx.settings.get("staffManager.settings.v2.guardDensity")).toBe(27);
+	});
+
+	it("keeps staffing usable when shared storage cannot be written", () => {
+		ctx.setSetting = () => {
+			throw new Error("storage unavailable");
+		};
+		hydrateStaffSettings();
+		expect(() => guardsTilesPerStaffStore.set(27)).not.toThrow();
+		expect(guardsTilesPerStaffStore.get()).toBe(27);
 	});
 
 	it("does not keep writing after its test reset unsubscribes", () => {
