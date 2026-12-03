@@ -3,7 +3,9 @@ import {
 	HANDYMAN_ORDERS_CLEANUP,
 	STAFF_TYPE_ID_ENTERTAINER,
 	STAFF_TYPE_ID_HANDYMAN,
+	adjustStaffCounts,
 	hireStaff,
+	isPluginStaffActionInFlight,
 	teleportStaffToTile,
 } from "../src/staff";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -86,6 +88,46 @@ describe("hireStaff", () => {
 		expect(ctx.actionsOfType("staffhire")[0].args.costumeIndex).toBe(1);
 	});
 
+	it("tracks an outstanding plugin action and ignores duplicate callbacks", () => {
+		const completions: ((result: StaffHireNewActionResult) => void)[] = [];
+		ctx.executeAction = (_action, _args, callback): void => {
+			completions.push(callback);
+		};
+		let completed = 0;
+		hireStaff({ staffTypeId: STAFF_TYPE_ID_HANDYMAN, orders: 0, countToHire: 1 }, () => {
+			completed++;
+		});
+		expect(isPluginStaffActionInFlight()).toBe(true);
+		const complete = completions[0];
+		complete({} as StaffHireNewActionResult);
+		complete({} as StaffHireNewActionResult);
+		expect(completed).toBe(1);
+		expect(isPluginStaffActionInFlight()).toBe(false);
+	});
+
+	it("converts thrown action failures into callback results", () => {
+		ctx.executeAction = (): void => {
+			throw new Error("hire failed");
+		};
+		const results: StaffHireNewActionResult[] = [];
+		hireStaff({ staffTypeId: STAFF_TYPE_ID_HANDYMAN, orders: 0, countToHire: 1 }, (r) => {
+			results.push(r);
+		});
+		expect(results[0].errorMessage).toBe("hire failed");
+		expect(isPluginStaffActionInFlight()).toBe(false);
+	});
+
+	it("stringifies non-Error action failures", () => {
+		ctx.executeAction = (): void => {
+			throw "hire failed";
+		};
+		const results: StaffHireNewActionResult[] = [];
+		hireStaff({ staffTypeId: STAFF_TYPE_ID_HANDYMAN, orders: 0, countToHire: 1 }, (r) => {
+			results.push(r);
+		});
+		expect(results[0].errorMessage).toBe("hire failed");
+	});
+
 	it("skips the hire but still reports completion when no entertainer costume is loaded", () => {
 		setGameObjects(fakeObjects(["rct2.peep_animations.handyman"]));
 		let completed = 0;
@@ -97,6 +139,20 @@ describe("hireStaff", () => {
 		// would never re-enable.
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
 		expect(completed).toBe(2);
+	});
+
+	it("keeps fire bookkeeping balanced after an exception and late callback", () => {
+		const completions: ((result: GameActionResult) => void)[] = [];
+		ctx.executeAction = (_action, _args, callback): void => {
+			completions.push(callback);
+			throw new Error("fire failed");
+		};
+		setGameMap(
+			fakeMap({ x: 8, y: 8 }, {}, { staff: [fakeStaff(1, "handyman", HANDYMAN_ORDERS_CLEANUP)] }),
+		);
+		adjustStaffCounts();
+		completions[0]({});
+		expect(isPluginStaffActionInFlight()).toBe(false);
 	});
 });
 
@@ -164,6 +220,39 @@ describe("teleportStaffToTile", () => {
 		teleportStaffToTile(fakeStaff(7, "handyman"), { x: 3, y: 4, z: 32 });
 		ctx.runAllTimers();
 		expect(ctx.actionsOfType("peeppickup")).toHaveLength(1);
+	});
+
+	it("ignores a staff member without an entity id", () => {
+		// eslint-disable-next-line unicorn/no-null -- OpenRCT2 uses null for a missing entity id.
+		const member = { ...fakeStaff(7, "handyman"), id: null } as unknown as Staff;
+		teleportStaffToTile(member, { x: 3, y: 4, z: 32 });
+		ctx.runAllTimers();
+		expect(ctx.actions).toHaveLength(0);
+	});
+
+	it("releases the queue when pickup throws", () => {
+		ctx.executeAction = (): void => {
+			throw new Error("pickup failed");
+		};
+		expect(() =>
+			teleportStaffToTile(fakeStaff(7, "handyman"), { x: 3, y: 4, z: 32 }),
+		).not.toThrow();
+		ctx.runAllTimers();
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("releases the queue when placement throws", () => {
+		ctx.executeAction = (_action, args, callback): void => {
+			if ("type" in args && args.type === 2) {
+				throw new Error("placement failed");
+			}
+			callback({});
+		};
+		expect(() =>
+			teleportStaffToTile(fakeStaff(7, "handyman"), { x: 3, y: 4, z: 32 }),
+		).not.toThrow();
+		ctx.runAllTimers();
+		expect(ctx.pendingTimers).toBe(0);
 	});
 
 	it("recovers the queue after callbacks never arrive", () => {

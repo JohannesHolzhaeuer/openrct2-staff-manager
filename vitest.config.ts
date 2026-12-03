@@ -25,15 +25,13 @@ export default defineConfig({
 			reporter: ["text", "lcov"],
 			include: ["src/**/*.ts"],
 			exclude: ["src/i18n/**"],
-			// Floors matching current coverage, to be raised as more tests are
-			// added. Enforced by vitest: a below-threshold run exits non-zero
-			// and fails the build/CI. ui.ts (live-render widget closures),
-			// staff.ts and main.ts remain the largest gaps.
+			// Keep the complete suite and all reachable defensive paths covered.
+			// Enforced by vitest: a below-threshold run exits non-zero and fails CI.
 			thresholds: {
-				lines: 85,
-				statements: 85,
-				functions: 89,
-				branches: 75,
+				lines: 100,
+				statements: 100,
+				functions: 100,
+				branches: 100,
 			},
 		},
 	},

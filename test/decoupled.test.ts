@@ -185,6 +185,67 @@ const chain = function chain(xs: number[], ys: number[]): PathTileInfo[] {
 };
 
 describe("chunkTilesForStaffCount", () => {
+	it("merges surplus chunks from a large region while retaining isolated pockets", () => {
+		const tiles = chain([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20, 30], Array(12).fill(0));
+		for (let i = 0; i < 10; i++) {
+			if (0 < i) {
+				tiles[i].neighbourKeys.push(`${i - 1},0,0`);
+			}
+			if (9 > i) {
+				tiles[i].neighbourKeys.push(`${i + 1},0,0`);
+			}
+		}
+		const chunks = chunkTilesForStaffCount(tiles, 3);
+		expect(chunks.map((chunk) => chunk.length)).toEqual([10, 1, 1]);
+	});
+
+	it("rewires a third region when the first of two equal-sized chunks is absorbed", () => {
+		const tiles = chain([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20, 30], Array(14).fill(0));
+		for (let i = 0; i < 12; i++) {
+			if (0 < i) {
+				tiles[i].neighbourKeys.push(`${i - 1},0,0`);
+			}
+			if (11 > i) {
+				tiles[i].neighbourKeys.push(`${i + 1},0,0`);
+			}
+		}
+		const chunks = chunkTilesForStaffCount(tiles, 4);
+		expect(chunks.map((chunk) => chunk.length)).toEqual([8, 4, 1, 1]);
+	});
+
+	it("sorts unmergeable surplus regions by size", () => {
+		const tiles = chain([0, 1, 2, 10, 11, 20], [0, 0, 0, 0, 0, 0]);
+		for (const [a, b] of [
+			[0, 1],
+			[1, 2],
+			[3, 4],
+		]) {
+			tiles[a].neighbourKeys.push(`${tiles[b].x},0,0`);
+			tiles[b].neighbourKeys.push(`${tiles[a].x},0,0`);
+		}
+		const chunks = chunkTilesForStaffCount(tiles, 2);
+		expect(chunks.map((chunk) => chunk.length)).toEqual([3, 2, 1]);
+	});
+
+	it("keeps valid tiles when a neighbour reference is dangling", () => {
+		const tiles = chain([0, 1], [0, 0]);
+		tiles[0].neighbourKeys.push("99,0,0");
+		const chunks = chunkTilesForStaffCount(tiles, 1);
+		expect(
+			chunks
+				.flat()
+				.map((tile) => tile.x)
+				.toSorted(),
+		).toEqual([0, 1]);
+	});
+
+	it("deduplicates repeated node levels in the input", () => {
+		const tiles = chain([0], [0]);
+		const chunks = chunkTilesForStaffCount([...tiles, ...tiles], 1);
+		expect(chunks).toHaveLength(1);
+		expect(chunks[0]).toHaveLength(1);
+	});
+
 	it("returns no chunks for no staff or no tiles", () => {
 		expect(chunkTilesForStaffCount([], 3)).toEqual([]);
 		expect(

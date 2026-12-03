@@ -48,6 +48,7 @@ afterEach(() => {
 	delete testGlobal.registerPlugin;
 	delete testGlobal.ui;
 	delete testGlobal.context;
+	vi.doUnmock("../src/ui");
 	vi.resetModules();
 });
 
@@ -66,6 +67,19 @@ describe("main", () => {
 
 		expect(registerMenuItem).toHaveBeenCalledTimes(1);
 		expect(registerMenuItem).toHaveBeenCalledWith("Staff Manager", expect.any(Function));
+	});
+
+	it("opens the staff manager window from the registered menu callback", async () => {
+		const openWindow = vi.fn();
+		const registerMenuItem = vi.fn();
+		vi.doMock("../src/ui", () => ({ openWindow: openWindow }));
+		testGlobal.ui = { registerMenuItem: registerMenuItem };
+
+		await import("../src/main");
+		capturedMain?.();
+		registerMenuItem.mock.calls[0][1]();
+
+		expect(openWindow).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not throw and skips menu registration when the ui global is unavailable", async () => {

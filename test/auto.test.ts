@@ -1,11 +1,17 @@
 import { FakeContext, fakeObjects } from "./fake-context";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	autoEnabledStore,
+	entertainersEnabledStore,
+	guardsEnabledStore,
 	guardsTilesPerStaffStore,
+	handymenEnabledStore,
+	handymenTilesPerStaffStore,
+	mechanicsEnabledStore,
 	scanInProgressStore,
 	statusTextStore,
 } from "../src/store";
+import { fakeMap, fakeStaff } from "./fake-map";
 import { initAuto, resetAutoForTests, setAutoEnabled } from "../src/auto";
 import { invalidateGrassSurfaceStyleCache, scanFootpathNetwork } from "../src/scan";
 import {
@@ -16,7 +22,6 @@ import {
 	setGameMap,
 	setGameObjects,
 } from "../src/game";
-import { fakeMap } from "./fake-map";
 import { resetAutoAreas } from "../src/staff-auto";
 
 let ctx: FakeContext = new FakeContext();
@@ -24,8 +29,16 @@ let ctx: FakeContext = new FakeContext();
 // world coordinates (32 units per tile) of the tile used for path placements.
 const PATH_TILE_WORLD = { x: 160, y: 160 };
 
-const fireAction = function fireAction(action: string, args: { [key: string]: unknown }): void {
-	ctx.actionExecuteCallback?.({ action: action, args: args } as unknown as GameActionEventArgs);
+const fireAction = function fireAction(
+	action: string,
+	args: { [key: string]: unknown },
+	result?: GameActionResult,
+): void {
+	ctx.actionExecuteCallback?.({
+		action: action,
+		args: args,
+		result: result,
+	} as unknown as GameActionEventArgs);
 };
 
 beforeEach(() => {
@@ -43,6 +56,12 @@ beforeEach(() => {
 		),
 	);
 	setGameObjects(fakeObjects(["rct2.peep_animations.handyman", "rct2.peep_animations.panda"]));
+	handymenEnabledStore.set(true);
+	guardsEnabledStore.set(true);
+	entertainersEnabledStore.set(true);
+	mechanicsEnabledStore.set(true);
+	handymenTilesPerStaffStore.set(8);
+	guardsTilesPerStaffStore.set(16);
 });
 
 afterEach(() => {
@@ -78,6 +97,14 @@ describe("setAutoEnabled", () => {
 		setAutoEnabled(true);
 		expect(ctx.subscriptions).toBe(2);
 		expect(ctx.disposals).toBe(1);
+	});
+
+	it("still controls auto mode when persistence fails", () => {
+		ctx.setSetting = () => {
+			throw new Error("storage unavailable");
+		};
+		expect(() => setAutoEnabled(true)).not.toThrow();
+		expect(ctx.actionSubscriptions).toBe(1);
 	});
 });
 
@@ -204,6 +231,19 @@ describe("automatic tile collection", () => {
 		fireAction("footpathplace", PATH_TILE_WORLD);
 
 		expect(ctx.pendingTimers).toBe(1);
+		ctx.runAllTimers();
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("ignores failed actions and accepts explicit success results", () => {
+		setAutoEnabled(true);
+		fireAction("footpathplace", PATH_TILE_WORLD, undefined);
+		fireAction("footpathplace", PATH_TILE_WORLD, {});
+		fireAction("footpathplace", PATH_TILE_WORLD, { error: 0 });
+		expect(ctx.pendingTimers).toBe(1);
+
+		fireAction("footpathplace", PATH_TILE_WORLD, { error: 1 });
+		expect(ctx.pendingTimers).toBe(1);
 	});
 
 	it("processes a placed path tile once the debounce timer fires, hiring staff for it", () => {
@@ -292,6 +332,141 @@ describe("automatic tile collection", () => {
 		ctx.runAllTimers();
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
 		expect(statusTextStore.get()).toContain("tile exploded");
+	});
+
+	it("stringifies non-Error tile failures", () => {
+		setGameObjects(fakeObjects(["grass"]));
+		invalidateGrassSurfaceStyleCache();
+		setGameMap({
+			...fakeMap({ x: 1, y: 1 }, {}),
+			getTile(): Tile {
+				throw "tile exploded";
+			},
+		});
+		setAutoEnabled(true);
+		fireAction("landbuyrights", { x1: 0, y1: 0, x2: 0, y2: 0, setting: 0 });
+		ctx.runAllTimers();
+		expect(statusTextStore.get()).toContain("tile exploded");
+	});
+
+	it("ignores plugin-originated hires but reconciles external staff and map edits", () => {
+		ctx.deferActions = true;
+		setAutoEnabled(true);
+		fireAction("footpathplace", PATH_TILE_WORLD);
+		ctx.runPendingTimers();
+		expect(ctx.actionsOfType("staffhire").length).toBeGreaterThan(0);
+
+		const timerCount = ctx.pendingTimers;
+		fireAction("staffhire", {});
+		expect(ctx.pendingTimers).toBe(timerCount);
+		// The outstanding automatic hire is cancelled, then an external staff
+		// action and an ordinary reconcile action both schedule a full pass.
+		setAutoEnabled(false);
+		ctx.runAllActionCallbacks();
+		ctx.deferActions = false;
+		setAutoEnabled(true);
+		fireAction("stafffire", {});
+		expect(ctx.pendingTimers).toBe(1);
+		fireAction("bannerremove", {});
+		expect(ctx.pendingTimers).toBe(1);
+		fireAction("unknownaction", {});
+		expect(ctx.pendingTimers).toBe(1);
+		fireAction("rideentranceexitplace", PATH_TILE_WORLD);
+		expect(ctx.pendingTimers).toBe(1);
+	});
+
+	it("does not react to settings subscriptions left over after disabling auto", () => {
+		setAutoEnabled(true);
+		setAutoEnabled(false);
+		guardsTilesPerStaffStore.set(33);
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("stops a reconciliation when auto mode changes during the map scan", () => {
+		setGameMap(fakeMap({ x: 17, y: 1 }, {}));
+		setAutoEnabled(true);
+		fireAction("footpathremove", PATH_TILE_WORLD);
+		ctx.runPendingTimers();
+		setAutoEnabled(false);
+		ctx.runAllTimers();
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("stops when auto mode changes during a deferred staff adjustment", () => {
+		ctx.deferActions = true;
+		setGameMap(fakeMap({ x: 17, y: 1 }, {}, { staff: [fakeStaff(1, "handyman", 0)] }));
+		setAutoEnabled(true);
+		fireAction("footpathremove", PATH_TILE_WORLD);
+		ctx.runPendingTimers();
+		ctx.runPendingTimers();
+		expect(ctx.pendingActionCallbacks).toBeGreaterThan(0);
+
+		setAutoEnabled(false);
+		ctx.runAllActionCallbacks();
+		ctx.deferActions = false;
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("finishes no work when an old assignment batch completes after reset", () => {
+		ctx.deferActions = true;
+		guardsEnabledStore.set(false);
+		entertainersEnabledStore.set(false);
+		mechanicsEnabledStore.set(false);
+		handymenTilesPerStaffStore.set(4);
+		const tiles: Parameters<typeof fakeMap>[1] = {};
+		for (let x = 0; x < 17; x++) {
+			tiles[`${x},0`] = {
+				surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+				footpaths: [{ baseZ: 0 }],
+			};
+		}
+		const staff = [1, 2, 3, 4, 5].map((id) => fakeStaff(id, "handyman", 0));
+		setGameMap(fakeMap({ x: 17, y: 1 }, tiles, { staff: staff }));
+		setAutoEnabled(true);
+		fireAction("footpathremove", PATH_TILE_WORLD);
+		ctx.runPendingTimers();
+		ctx.runPendingTimers();
+		expect(ctx.pendingTimers).toBeGreaterThan(0);
+
+		setAutoEnabled(false);
+		ctx.runAllTimers();
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("ignores a stale tile-batch continuation", () => {
+		const setTimeout = vi.spyOn(ctx, "setTimeout");
+		setAutoEnabled(true);
+		fireAction("landbuyrights", { x1: 0, y1: 0, x2: 32 * 31, y2: 32, setting: 0 });
+		ctx.runPendingTimers();
+		const staleContinuation = setTimeout.mock.calls.find(([, delay]) => delay === 1)?.[0];
+		setAutoEnabled(false);
+		staleContinuation?.();
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("ignores a debounce callback from a superseded generation", () => {
+		const setTimeout = vi.spyOn(ctx, "setTimeout");
+		setAutoEnabled(true);
+		fireAction("footpathplace", PATH_TILE_WORLD);
+		const staleCallback = setTimeout.mock.calls.at(-1)?.[0];
+		setAutoEnabled(false);
+
+		staleCallback?.();
+		expect(ctx.actions).toHaveLength(0);
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("leaves debounced work queued when another batch is still working", () => {
+		const setTimeout = vi.spyOn(ctx, "setTimeout");
+		setAutoEnabled(true);
+		fireAction("landbuyrights", { x1: 0, y1: 0, x2: 32 * 31, y2: 32, setting: 0 });
+		ctx.runPendingTimers();
+		const processPendingCallback = setTimeout.mock.calls.find(([, delay]) => delay === 250)?.[0];
+		fireAction("footpathplace", PATH_TILE_WORLD);
+
+		// Simulate a late debounce callback while the batch owns the work timer.
+		processPendingCallback?.();
+		expect(ctx.pendingTimers).toBeGreaterThan(0);
 	});
 
 	it("cancels the current batch continuation when auto mode is turned off", () => {

@@ -71,7 +71,9 @@ describe("isPeepPlaceableTile", () => {
 	});
 
 	it("accepts bare land", () => {
-		setGameMap(fakeMap({ x: 8, y: 8 }, { "1,1": { surface: { baseHeight: 20 } } }));
+		setGameMap(
+			fakeMap({ x: 8, y: 8 }, { "1,1": { surface: { baseHeight: 20 }, others: ["wall"] } }),
+		);
 		expect(isPeepPlaceableTile(1, 1)).toBe(true);
 	});
 
@@ -181,6 +183,14 @@ describe("stable area assignment", () => {
 		expect(assignments.find((a) => a.member === second)?.chunk).toBe(right);
 	});
 
+	it("handles missing ids and an empty chunk without a graph source", () => {
+		const members = [1, 2].map(() => {
+			// eslint-disable-next-line unicorn/no-null -- missing ids must not destabilise matching.
+			return { ...fakeStaff(1, "handyman"), id: null } as unknown as Staff;
+		});
+		expect(matchStaffToAreas(members, [[]])).toEqual([{ member: members[0], chunk: [] }]);
+	});
+
 	it("applies only patrol diffs and is idempotent", () => {
 		const member = fakeStaffWithPatrol(1, "handyman", 0, [
 			{ x: 32, y: 32 },
@@ -193,5 +203,17 @@ describe("stable area assignment", () => {
 		updatePatrolArea(member, desired);
 		updatePatrolArea(member, desired);
 		expect(member.patrolArea.tiles).toEqual(desired);
+	});
+
+	it("collapses stale stacked coordinates to one desired patrol coordinate", () => {
+		const member = fakeStaffWithPatrol(1, "handyman", 0, [
+			{ x: 32, y: 32 },
+			{ x: 64, y: 32 },
+		]);
+		updatePatrolArea(member, [
+			{ x: 32, y: 32 },
+			{ x: 32, y: 32 },
+		]);
+		expect(member.patrolArea.tiles).toEqual([{ x: 32, y: 32 }]);
 	});
 });
