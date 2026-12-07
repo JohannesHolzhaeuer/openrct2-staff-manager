@@ -1,5 +1,6 @@
 import {
 	DEFAULT_AUTO_ENABLED,
+	DEFAULT_DUCKS_ENABLED,
 	DEFAULT_ENTERTAINERS_ENABLED,
 	DEFAULT_ENTERTAINERS_INCLUDE_QUEUE,
 	DEFAULT_ENTERTAINERS_PER_AREA,
@@ -10,6 +11,7 @@ import {
 	DEFAULT_HANDYMEN_MOWER_TILES_PER_STAFF,
 	DEFAULT_HANDYMEN_TILES_PER_STAFF,
 	DEFAULT_MECHANICS_ENABLED,
+	DEFAULT_WATER_TILES_PER_DUCK,
 } from "./config";
 import { type Store, compute, store as flexStore } from "openrct2-flexui";
 import { gameContext } from "./game";
@@ -34,6 +36,8 @@ export const rideExitCountStore = flexStore<number>(0);
 // Total number of tiles owned by the park (or under construction rights),
 // shown in the top status line alongside path/queue/garden/ride-exit counts.
 export const ownedTilesCountStore = flexStore<number>(0);
+// Tiles with real park ownership and a non-zero surface water height.
+export const ownedWaterTilesCountStore = flexStore<number>(0);
 
 // --- User settings stores ---------------------------------------------------
 export const handymenTilesPerStaffStore = flexStore<number>(DEFAULT_HANDYMEN_TILES_PER_STAFF);
@@ -46,6 +50,7 @@ export const entertainersTilesPerStaffStore = flexStore<number>(
 );
 export const entertainersPerAreaStore = flexStore<number>(DEFAULT_ENTERTAINERS_PER_AREA);
 export const entertainersIncludeQueueStore = flexStore<boolean>(DEFAULT_ENTERTAINERS_INCLUDE_QUEUE);
+export const waterTilesPerDuckStore = flexStore<number>(DEFAULT_WATER_TILES_PER_DUCK);
 
 // Whether each staff type is enabled. When a staff type is disabled, it is
 // treated as needing 0 staff (so "Adjust staff count" fires everyone of that
@@ -55,6 +60,7 @@ export const handymenEnabledStore = flexStore<boolean>(DEFAULT_HANDYMEN_ENABLED)
 export const guardsEnabledStore = flexStore<boolean>(DEFAULT_GUARDS_ENABLED);
 export const entertainersEnabledStore = flexStore<boolean>(DEFAULT_ENTERTAINERS_ENABLED);
 export const mechanicsEnabledStore = flexStore<boolean>(DEFAULT_MECHANICS_ENABLED);
+export const ducksEnabledStore = flexStore<boolean>(DEFAULT_DUCKS_ENABLED);
 
 // --- Hired / assigned stores -------------------------------------------------
 export const handymenHiredStore = flexStore<number>(0);
@@ -65,6 +71,7 @@ export const entertainersHiredStore = flexStore<number>(0);
 export const entertainersAssignedStore = flexStore<number>(0);
 export const mechanicsHiredStore = flexStore<number>(0);
 export const mechanicsAssignedStore = flexStore<number>(0);
+export const ducksCountStore = flexStore<number>(0);
 
 // --- UI state stores ---------------------------------------------------------
 // Whether the tile counts have been calculated yet. Until this is true, all
@@ -130,6 +137,7 @@ export const handymenControlsDisabledStore = controlsDisabledFor(handymenEnabled
 export const guardsControlsDisabledStore = controlsDisabledFor(guardsEnabledStore);
 export const entertainersControlsDisabledStore = controlsDisabledFor(entertainersEnabledStore);
 export const mechanicsControlsDisabledStore = controlsDisabledFor(mechanicsEnabledStore);
+export const ducksControlsDisabledStore = controlsDisabledFor(ducksEnabledStore);
 
 // --- Needed staff computations ------------------------------------------------
 export const computeNeeded = function computeNeeded(
@@ -289,6 +297,23 @@ export const mechanicsNeededStore = compute(
 			return 0;
 		}
 		return rideExits;
+	},
+);
+
+// Ducks use one global density over all owned water tiles. Existing ducks,
+// including player-placed ones, count toward this target during reconciliation.
+const ducksBaseNeededStore = compute(
+	ownedWaterTilesCountStore,
+	waterTilesPerDuckStore,
+	function ducksBaseNeeded(waterTiles: number, tilesPerDuck: number) {
+		return computeNeeded(waterTiles, tilesPerDuck);
+	},
+);
+export const ducksNeededStore = compute(
+	ducksBaseNeededStore,
+	ducksEnabledStore,
+	function ducksNeeded(needed: number, enabled: boolean) {
+		return enabled ? needed : 0;
 	},
 );
 

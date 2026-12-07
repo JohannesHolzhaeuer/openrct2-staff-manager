@@ -182,3 +182,30 @@ every build and in CI (`npm run coverage`, which also enforces thresholds). Mock
 exercise `ui.ts`, but `main.test.ts` verifies registration without a real game. Test failure and
 cancellation paths as well as pure helpers: delayed hires, action errors, overlapping scans, queue
 exceptions and disabling auto mid-batch. Reset all cached objects/settings/areas between tests.
+
+## Automatic ducks
+
+- Requires OpenRCT2 0.5.8's `Duck` scripting API (`map.getAllEntities("duck")`,
+  `map.createEntity("duck", ...)` and `Entity.remove`). `src/main.ts` sets
+  `minApiVersion`/`targetApiVersion` to 127 and the documented minimum is 0.5.8.
+- `src/scan.ts` records real owned water tiles (`SurfaceElement.hasOwnership` and
+  `waterHeight > 0`) as `lastOwnedWaterTiles`; construction-rights-only/unowned water
+  does not count. Scripting `SurfaceElement.waterHeight` is already the converted
+  world-Z water-surface height; use it directly for duck spawns.
+- `waterTilesPerDuckStore` is the denominator (default 1). Duck Needed is
+  `ceil(ownedWaterTileCount / waterTilesPerDuck)`; density 0 gives 0 ducks. The
+  Ducks Enabled toggle also forces Needed to 0.
+- Exact population control is intentional: reconciliation counts all ducks, including
+  player-placed ducks, creates missing ducks at tile centres on observed owned water,
+  and removes surplus ducks lowest-ID first (a deterministic order, not duck age — IDs
+  are recycled). Keep this visible in the UI/docs rather
+  than silently changing it to preserve player ducks.
+- Generic `map.createEntity("duck", ...)` only creates/moves the entity; it does not
+  invoke `Duck::create()`. Explicitly clear both freeze flags and set `animation =
+  "swim"` so reused slots do not retain stale animation/flight state.
+- `src/ducks.ts` reconciles synchronously from the latest completed scan, refreshes
+  `ducksCountStore`, and does not mutate ducks on network clients. Manual Adjust and
+  assign and automatic full reconciliation call it; incremental land purchases also
+  update the water-tile cache before calling it. Water-height and ownership changes
+  use the existing debounced full reconciliation. Preserve auto generation checks and
+  catch failures so duck errors never wedge the worker.

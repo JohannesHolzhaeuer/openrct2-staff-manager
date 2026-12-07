@@ -1,6 +1,7 @@
 import {
 	AUTO_STORAGE_KEY,
 	autoEnabledStore,
+	ducksEnabledStore,
 	entertainersEnabledStore,
 	entertainersIncludeQueueStore,
 	entertainersPerAreaStore,
@@ -12,6 +13,7 @@ import {
 	handymenTilesPerStaffStore,
 	mechanicsEnabledStore,
 	statusTextStore,
+	waterTilesPerDuckStore,
 } from "./store";
 import {
 	BATCH_TICK_DELAY,
@@ -26,8 +28,15 @@ import {
 	isAutoHireInFlight,
 	resetAutoAreas,
 } from "./staff-auto";
-import { hasNonGhostFootpathElements, isQueueTile, scanFootpathNetwork, worldToTile } from "./scan";
+import {
+	hasNonGhostFootpathElements,
+	isQueueTile,
+	scanFootpathNetwork,
+	updateOwnedWaterTile,
+	worldToTile,
+} from "./scan";
 import { gameContext } from "./game";
+import { reconcileDucks } from "./ducks";
 import { t } from "./i18n";
 
 const DEBOUNCE_MS = 250;
@@ -48,6 +57,7 @@ const RECONCILE_ACTIONS = new Set<string>([
 	"bannerplace",
 	"bannerremove",
 	"landsetrights",
+	"landsetheight",
 	"landlower",
 	"landraise",
 	"landsmooth",
@@ -56,6 +66,7 @@ const RECONCILE_ACTIONS = new Set<string>([
 	"smallsceneryremove",
 	"waterlower",
 	"waterraise",
+	"watersetheight",
 	"rideentranceexitremove",
 	"ridedemolish",
 	"parkentranceplace",
@@ -137,7 +148,15 @@ const runReconciliation = function runReconciliation(workGeneration: number): vo
 				return;
 			}
 			assignStaff(function onStaffAssigned() {
+				if (workGeneration !== generation) {
+					return;
+				}
 				resetAutoAreas();
+				try {
+					reconcileDucks();
+				} catch (error) {
+					reportAutoError(error);
+				}
 				finishWork(workGeneration);
 			});
 		});
@@ -157,6 +176,8 @@ const runTileBatch = function runTileBatch(tiles: PendingTile[], workGeneration:
 			try {
 				const tile = tiles[index];
 				if ("land" === tile.kind) {
+					// Keep duck bookkeeping independent of gardener classification errors.
+					updateOwnedWaterTile(tile.x, tile.y);
 					handleBoughtLandTile(tile.x, tile.y);
 				} else {
 					handlePlacedPathTile(tile.x, tile.y, "queue" === tile.kind);
@@ -170,6 +191,11 @@ const runTileBatch = function runTileBatch(tiles: PendingTile[], workGeneration:
 		if (index < tiles.length) {
 			workTimer = gameContext().setTimeout(step, BATCH_TICK_DELAY);
 		} else {
+			try {
+				reconcileDucks();
+			} catch (error) {
+				firstError ??= error;
+			}
 			if (firstError !== undefined) {
 				reportAutoError(firstError);
 			}
@@ -336,6 +362,7 @@ const subscribeToSettings = function subscribeToSettings(): void {
 	}
 	settingsSubscribed = true;
 	const stores: { subscribe(callback: () => void): () => void }[] = [
+		ducksEnabledStore,
 		entertainersEnabledStore,
 		entertainersIncludeQueueStore,
 		entertainersPerAreaStore,
@@ -346,6 +373,7 @@ const subscribeToSettings = function subscribeToSettings(): void {
 		handymenMowerTilesPerStaffStore,
 		handymenTilesPerStaffStore,
 		mechanicsEnabledStore,
+		waterTilesPerDuckStore,
 	];
 	for (const store of stores) {
 		settingsUnsubscribes.push(

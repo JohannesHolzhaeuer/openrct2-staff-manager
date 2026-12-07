@@ -2,6 +2,8 @@ import { FakeContext, fakeObjects } from "./fake-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	autoEnabledStore,
+	ducksCountStore,
+	ducksEnabledStore,
 	entertainersEnabledStore,
 	entertainersIncludeQueueStore,
 	entertainersPerAreaStore,
@@ -19,8 +21,10 @@ import {
 	scanInProgressStore,
 	statusTextStore,
 	tilesCalculatedStore,
+	waterTilesPerDuckStore,
 } from "../src/store";
 import { fakeMap, fakeStaffWithPatrol } from "./fake-map";
+import { resetAutoForTests, setAutoEnabled } from "../src/auto";
 import {
 	resetGameContext,
 	resetGameMap,
@@ -224,6 +228,9 @@ beforeEach(() => {
 	hasRanAdjustAndAssignStore.set(false);
 	scanInProgressStore.set(false);
 	statusTextStore.set("");
+	ducksEnabledStore.set(true);
+	ducksCountStore.set(0);
+	waterTilesPerDuckStore.set(1);
 	openedWindows.length = 0;
 	testGlobal.ui = { width: 800, height: 600 };
 	ctx = new FakeContext();
@@ -233,6 +240,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	setAutoEnabled(false);
+	resetAutoForTests();
 	resetStaffSettingsForTests();
 	delete testGlobal.ui;
 	resetGameContext();
@@ -248,6 +257,13 @@ describe("openWindow", () => {
 		const { openWindow } = await import("../src/ui");
 		openWindow();
 		expect(openedWindows.length).toBe(1);
+	});
+
+	it("opens with automatic mode already enabled", async () => {
+		autoEnabledStore.set(true);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		expect(findWidget("Automatic assignment is ON")).toBeDefined();
 	});
 
 	it("refreshes hired/assigned staff counts", async () => {
@@ -313,6 +329,44 @@ describe("openWindow", () => {
 		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
 	});
 
+	it("places ducks during a manual adjust and assign pass", async () => {
+		const map = fakeMap(
+			{ x: 1, y: 1 },
+			{ "0,0": { surface: { baseHeight: 0, hasOwnership: true, waterHeight: 2 } } },
+		);
+		setGameMap(map);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		ctx.runAllTimers();
+		clickButton("Adjust and assign");
+		ctx.runAllTimers();
+
+		expect(map.getAllEntities("duck")).toHaveLength(1);
+		expect(ducksCountStore.get()).toBe(1);
+	});
+
+	it.each([
+		{ failure: new Error("duck spawn failed"), expected: "duck spawn failed" },
+		{ failure: "duck spawn unavailable", expected: "duck spawn unavailable" },
+	])("reports manual duck reconciliation failures ($expected)", async ({ failure, expected }) => {
+		const map = fakeMap(
+			{ x: 1, y: 1 },
+			{ "0,0": { surface: { baseHeight: 0, hasOwnership: true, waterHeight: 2 } } },
+		);
+		map.createEntity = (): Duck => {
+			throw failure;
+		};
+		setGameMap(map);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		ctx.runAllTimers();
+		clickButton("Adjust and assign");
+		ctx.runAllTimers();
+
+		expect(statusTextStore.get()).toContain("Duck population could not be updated");
+		expect(statusTextStore.get()).toContain(expected);
+	});
+
 	it("applies a zero-fire adjustment without a confirmation window", async () => {
 		const { openWindow } = await import("../src/ui");
 		openWindow();
@@ -336,7 +390,7 @@ describe("openWindow", () => {
 				enabledCheckboxes.push(widget);
 			}
 		});
-		expect(enabledCheckboxes).toHaveLength(5);
+		expect(enabledCheckboxes).toHaveLength(6);
 		for (const widget of enabledCheckboxes) {
 			(widget.onChange as (checked: boolean) => void)(false);
 		}
@@ -344,6 +398,7 @@ describe("openWindow", () => {
 		expect(guardsEnabledStore.get()).toBe(false);
 		expect(mechanicsEnabledStore.get()).toBe(false);
 		expect(entertainersEnabledStore.get()).toBe(false);
+		expect(ducksEnabledStore.get()).toBe(false);
 
 		const spinners: Record<string, unknown>[] = [];
 		visitWidgets(openedWindows[0], (widget) => {
@@ -351,7 +406,7 @@ describe("openWindow", () => {
 				spinners.push(widget);
 			}
 		});
-		expect(spinners).toHaveLength(5);
+		expect(spinners).toHaveLength(6);
 		for (const spinner of spinners) {
 			(spinner.onChange as (value: number) => void)(37);
 		}
@@ -360,6 +415,7 @@ describe("openWindow", () => {
 		expect(guardsTilesPerStaffStore.get()).toBe(37);
 		expect(entertainersTilesPerStaffStore.get()).toBe(37);
 		expect(entertainersPerAreaStore.get()).toBe(37);
+		expect(waterTilesPerDuckStore.get()).toBe(37);
 
 		const queue = findWidget("Queue");
 		expect(queue?.onChange).toBeTypeOf("function");

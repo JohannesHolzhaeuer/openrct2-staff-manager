@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { guardsEnabledStore, guardsTilesPerStaffStore } from "../src/store";
+import {
+	ducksEnabledStore,
+	guardsEnabledStore,
+	guardsTilesPerStaffStore,
+	waterTilesPerDuckStore,
+} from "../src/store";
 import { hydrateStaffSettings, resetStaffSettingsForTests } from "../src/settings";
 import { resetGameContext, setGameContext } from "../src/game";
 import { FakeContext } from "./fake-context";
@@ -10,6 +15,8 @@ beforeEach(() => {
 	ctx = new FakeContext();
 	setGameContext(ctx);
 	guardsTilesPerStaffStore.set(16);
+	waterTilesPerDuckStore.set(1);
+	ducksEnabledStore.set(true);
 	resetStaffSettingsForTests();
 });
 
@@ -80,5 +87,18 @@ describe("staff settings persistence", () => {
 		resetStaffSettingsForTests();
 		guardsTilesPerStaffStore.set(99);
 		expect(ctx.settings.has("staffManager.settings.v2.guardDensity")).toBe(false);
+	});
+
+	it("hydrates and persists duck settings", () => {
+		ctx.settings.set("staffManager.settings.v2.duckDensity", 7);
+		ctx.settings.set("staffManager.settings.v2.ducksEnabled", false);
+		hydrateStaffSettings();
+		expect(waterTilesPerDuckStore.get()).toBe(7);
+		expect(ducksEnabledStore.get()).toBe(false);
+
+		waterTilesPerDuckStore.set(11);
+		ducksEnabledStore.set(true);
+		expect(ctx.settings.get("staffManager.settings.v2.duckDensity")).toBe(11);
+		expect(ctx.settings.get("staffManager.settings.v2.ducksEnabled")).toBe(true);
 	});
 });

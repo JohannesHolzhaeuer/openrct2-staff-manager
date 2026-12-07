@@ -83,16 +83,47 @@ const toElements = function toElements(spec: FakeTileSpec): TileElement[] {
 	return elements;
 };
 
+export const fakeDuck = function fakeDuck(id: number | null, x = 0, y = 0, z = 0): Duck {
+	return {
+		id: id,
+		type: "duck",
+		x: x,
+		y: y,
+		z: z,
+		remove(): void {
+			// fakeMap binds removal to its owning entity list.
+		},
+	} as unknown as Duck;
+};
+
+export const fakeDuckWithoutId = function fakeDuckWithoutId(): Duck {
+	return fakeDuck(null);
+};
+
 // Builds a GameMap backed by a plain "x,y" -> tile-spec dictionary, so the
 // scanning helpers can be exercised without the OpenRCT2 globals. Tiles that
 // were not specified come back empty.
 export const fakeMap = function fakeMap(
 	size: CoordsXY,
 	tiles: { [key: string]: FakeTileSpec } = {},
-	extras: { rides?: Ride[]; staff?: Staff[] } = {},
+	extras: { rides?: Ride[]; staff?: Staff[]; ducks?: Duck[] } = {},
 ): GameMap {
 	const rides = extras.rides ?? [];
 	const staff = extras.staff ?? [];
+	const ducks = extras.ducks ?? [];
+	const trackDuck = function trackDuck(duck: Duck): Duck {
+		duck.remove = function removeDuck(): void {
+			const index = ducks.indexOf(duck);
+			if (0 <= index) {
+				ducks.splice(index, 1);
+			}
+		};
+		return duck;
+	};
+	for (const duck of ducks) {
+		trackDuck(duck);
+	}
+	let nextDuckId = ducks.reduce((maximum, duck) => Math.max(maximum, duck.id ?? 0), 0) + 1;
 	const footpathsAt = function footpathsAt(x: number, y: number): FakeFootpath[] {
 		const spec = (tiles as { [key: string]: FakeTileSpec | undefined })[`${x},${y}`];
 		return spec?.footpaths ?? [];
@@ -178,8 +209,13 @@ export const fakeMap = function fakeMap(
 	return {
 		size: size,
 		rides: rides,
-		getAllEntities(): Staff[] {
-			return staff;
+		getAllEntities: function getAllEntities(type: "staff" | "duck"): Staff[] | Duck[] {
+			return "duck" === type ? ducks : staff;
+		} as GameMap["getAllEntities"],
+		createEntity(_type: "duck", initializer: CoordsXYZ): Duck {
+			const duck = trackDuck(fakeDuck(nextDuckId++, initializer.x, initializer.y, initializer.z));
+			ducks.push(duck);
+			return duck;
 		},
 		getTile(x: number, y: number): Tile {
 			const elements = toElements(tiles[`${x},${y}`] ?? {});

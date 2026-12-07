@@ -13,6 +13,7 @@ export interface Translations {
 	"parkEntrance.garden": string;
 	"parkEntrance.rideExits": string;
 	"parkEntrance.ownedTiles": string;
+	"parkEntrance.water": string;
 	"parkEntrance.tooltip": string;
 
 	"applyMessage.tooltip": string;
@@ -36,6 +37,7 @@ export interface Translations {
 	"status.scanning": string;
 	"status.reconciling": string;
 	"status.autoError": string;
+	"status.duckError": string;
 
 	"button.adjustAndAssign": string;
 	"button.adjustAndAssign.tooltip": string;
@@ -47,11 +49,14 @@ export interface Translations {
 	"staffGroup.mechanics.title": string;
 	"staffGroup.entertainers.title": string;
 	"staffGroup.entertainers.enabledTooltip": string;
+	"staffGroup.ducks.title": string;
+	"staffGroup.ducks.enabledTooltip": string;
 
 	"spinnerLabel.cleanup": string;
 	"spinnerLabel.gardening": string;
 	"spinnerLabel.tilesPerStaff": string;
 	"spinnerLabel.staffPerArea": string;
+	"spinnerLabel.waterTilesPerDuck": string;
 	"checkbox.queue": string;
 
 	"tooltip.handymenCleanupSpinner": string;
@@ -60,9 +65,12 @@ export interface Translations {
 	"tooltip.entertainersTilesSpinner": string;
 	"tooltip.entertainersPerAreaSpinner": string;
 	"tooltip.entertainersQueueCheckbox": string;
+	"tooltip.ducksSpinner": string;
 
 	"statRow.hired": string;
 	"statRow.hired.tooltip": string;
+	"statRow.current": string;
+	"statRow.current.tooltip": string;
 	"statRow.needed": string;
 	"statRow.needed.tooltip": string;
 	"statRow.difference": string;

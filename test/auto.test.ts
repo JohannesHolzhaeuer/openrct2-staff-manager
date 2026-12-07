@@ -1,19 +1,28 @@
 import { FakeContext, fakeObjects } from "./fake-context";
+import { type FakeSurface, fakeDuck, fakeMap, fakeStaff } from "./fake-map";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	autoEnabledStore,
+	ducksCountStore,
+	ducksEnabledStore,
+	ducksNeededStore,
 	entertainersEnabledStore,
 	guardsEnabledStore,
 	guardsTilesPerStaffStore,
 	handymenEnabledStore,
 	handymenTilesPerStaffStore,
 	mechanicsEnabledStore,
+	ownedWaterTilesCountStore,
 	scanInProgressStore,
 	statusTextStore,
+	waterTilesPerDuckStore,
 } from "../src/store";
-import { fakeMap, fakeStaff } from "./fake-map";
 import { initAuto, resetAutoForTests, setAutoEnabled } from "../src/auto";
-import { invalidateGrassSurfaceStyleCache, scanFootpathNetwork } from "../src/scan";
+import {
+	invalidateGrassSurfaceStyleCache,
+	resetOwnedWaterTilesForTests,
+	scanFootpathNetwork,
+} from "../src/scan";
 import {
 	resetGameContext,
 	resetGameMap,
@@ -56,6 +65,10 @@ beforeEach(() => {
 		),
 	);
 	setGameObjects(fakeObjects(["rct2.peep_animations.handyman", "rct2.peep_animations.panda"]));
+	resetOwnedWaterTilesForTests();
+	ducksEnabledStore.set(true);
+	ducksCountStore.set(0);
+	waterTilesPerDuckStore.set(1);
 	handymenEnabledStore.set(true);
 	guardsEnabledStore.set(true);
 	entertainersEnabledStore.set(true);
@@ -68,6 +81,7 @@ afterEach(() => {
 	setAutoEnabled(false);
 	resetAutoForTests();
 	resetAutoAreas();
+	resetOwnedWaterTilesForTests();
 	resetGameContext();
 	resetGameMap();
 	resetGameObjects();
@@ -480,5 +494,127 @@ describe("automatic tile collection", () => {
 		const actionCount = ctx.actions.length;
 		ctx.runAllTimers();
 		expect(ctx.actions).toHaveLength(actionCount);
+	});
+});
+
+describe("automatic duck reconciliation", () => {
+	const waterTile = function waterTile(): FakeSurface {
+		return { baseHeight: 0, surfaceStyle: 99, hasOwnership: true, waterHeight: 16 };
+	};
+
+	it("places the calculated population after a water-height action", () => {
+		const map = fakeMap({ x: 1, y: 1 }, { "0,0": { surface: waterTile() } });
+		setGameMap(map);
+		setAutoEnabled(true);
+		fireAction("waterraise", {});
+		ctx.runAllTimers();
+
+		expect(map.getAllEntities("duck")).toHaveLength(1);
+		expect(ducksCountStore.get()).toBe(1);
+	});
+
+	it.each(["watersetheight", "landsetheight"])(
+		"reconciles ducks after %s changes terrain/water",
+		(action) => {
+			const map = fakeMap({ x: 1, y: 1 }, { "0,0": { surface: waterTile() } });
+			setGameMap(map);
+			setAutoEnabled(true);
+			fireAction(action, {});
+			ctx.runAllTimers();
+
+			expect(map.getAllEntities("duck")).toHaveLength(1);
+			expect(ducksCountStore.get()).toBe(1);
+		},
+	);
+
+	it("recognises water newly acquired through a land purchase", () => {
+		const surface = { ...waterTile(), hasOwnership: false };
+		const map = fakeMap({ x: 1, y: 1 }, { "0,0": { surface: surface } });
+		setGameMap(map);
+		setAutoEnabled(true);
+		surface.hasOwnership = true;
+
+		fireAction("landbuyrights", { x1: 0, y1: 0, x2: 0, y2: 0, setting: 0 });
+		ctx.runAllTimers();
+
+		expect(ownedWaterTilesCountStore.get()).toBe(1);
+		expect(map.getAllEntities("duck")).toHaveLength(1);
+	});
+
+	it("removes surplus ducks when the density setting increases", () => {
+		const map = fakeMap(
+			{ x: 2, y: 2 },
+			{
+				"0,0": { surface: waterTile() },
+				"1,0": { surface: waterTile() },
+				"0,1": { surface: waterTile() },
+				"1,1": { surface: waterTile() },
+			},
+			{ ducks: [fakeDuck(8), fakeDuck(3)] },
+		);
+		setGameMap(map);
+		setAutoEnabled(true);
+		waterTilesPerDuckStore.set(4);
+		ctx.runAllTimers();
+
+		expect(ducksNeededStore.get()).toBe(1);
+		expect(map.getAllEntities("duck").map((duck) => duck.id)).toEqual([8]);
+	});
+
+	it("reports duck creation failures without leaving work queued", () => {
+		const map = fakeMap({ x: 1, y: 1 }, { "0,0": { surface: waterTile() } });
+		map.createEntity = (): Duck => {
+			throw new Error("duck creation failed");
+		};
+		setGameMap(map);
+		setAutoEnabled(true);
+		fireAction("waterraise", {});
+		ctx.runAllTimers();
+
+		expect(statusTextStore.get()).toContain("duck creation failed");
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("preserves an earlier tile error when duck reconciliation also fails", () => {
+		const map = fakeMap(
+			{ x: 2, y: 1 },
+			{
+				"0,0": { surface: waterTile() },
+				"1,0": { surface: waterTile() },
+			},
+		);
+		const readTile = map.getTile;
+		map.getTile = (x: number, y: number): Tile => {
+			if (x === 0) {
+				throw new Error("tile failed first");
+			}
+			return readTile(x, y);
+		};
+		map.createEntity = (): Duck => {
+			throw new Error("duck failed second");
+		};
+		setGameMap(map);
+		setAutoEnabled(true);
+		fireAction("landbuyrights", { x1: 0, y1: 0, x2: 32, y2: 0, setting: 0 });
+		ctx.runAllTimers();
+
+		expect(statusTextStore.get()).toContain("tile failed first");
+		expect(statusTextStore.get()).not.toContain("duck failed second");
+	});
+
+	it("does not finish a stale worker after auto is disabled during duck creation", () => {
+		const map = fakeMap({ x: 1, y: 1 }, { "0,0": { surface: waterTile() } });
+		const createDuck = map.createEntity;
+		map.createEntity = (type: "duck", initializer: CoordsXYZ): Duck | undefined => {
+			setAutoEnabled(false);
+			return createDuck(type, initializer);
+		};
+		setGameMap(map);
+		setAutoEnabled(true);
+		fireAction("waterraise", {});
+		ctx.runAllTimers();
+
+		expect(autoEnabledStore.get()).toBe(false);
+		expect(ctx.pendingTimers).toBe(0);
 	});
 });

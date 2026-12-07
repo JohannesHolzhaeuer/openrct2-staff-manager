@@ -12,8 +12,9 @@ export const enGB: Translations = {
 	"parkEntrance.garden": "Garden",
 	"parkEntrance.rideExits": "Ride exits",
 	"parkEntrance.ownedTiles": "Owned tiles",
+	"parkEntrance.water": "Owned water",
 	"parkEntrance.tooltip":
-		"Summary of the most recent map scan: path tiles, queue tiles, garden tiles, ride exits and total owned tiles. Refreshed by Adjust staff count/Assign.",
+		"Summary of the most recent map scan: path, queue, garden, ride-exit, owned and owned-water tiles. Refreshed by Adjust staff count/Assign.",
 
 	"applyMessage.tooltip": "Reserved for status messages after Adjust staff count/Assign.",
 	"apply.preview": "Adjustment preview: hire {0}, fire {1}, reassign up to {2}.",
@@ -27,7 +28,7 @@ export const enGB: Translations = {
 	"auto.on": "Automatic assignment is ON",
 	"auto.off": "Automatic assignment is OFF",
 	"auto.tooltip":
-		"Automatically re-scan the park and adjust/assign staff whenever a path, ride, exit or park entrance changes.",
+		"Automatically re-scan the park and reconcile staff and ducks whenever a path, ride, exit, park entrance, land ownership or water level changes.",
 
 	"status.assigningHandymen": "Assigning handymen...",
 	"status.assigningGuards": "Assigning guards...",
@@ -38,6 +39,7 @@ export const enGB: Translations = {
 	"status.scanning": "Scanning the park...",
 	"status.reconciling": "Reconciling staff with the park...",
 	"status.autoError": "Automatic staff assignment could not be completed",
+	"status.duckError": "Duck population could not be updated",
 
 	"button.adjustAndAssign": "Adjust and assign",
 	"button.adjustAndAssign.tooltip":
@@ -52,11 +54,15 @@ export const enGB: Translations = {
 	"staffGroup.entertainers.title": "Entertainers",
 	"staffGroup.entertainers.enabledTooltip":
 		"Whether entertainers are managed. Unticking sets Needed to zero; the next confirmed adjustment fires them.",
+	"staffGroup.ducks.title": "Ducks",
+	"staffGroup.ducks.enabledTooltip":
+		"Whether ducks are managed. Unticking sets Needed to zero; the next confirmed adjustment or automatic reconciliation removes all ducks.",
 
 	"spinnerLabel.cleanup": "Cleanup",
 	"spinnerLabel.gardening": "Gardening",
 	"spinnerLabel.tilesPerStaff": "Tiles / Staff",
 	"spinnerLabel.staffPerArea": "Staff / Area",
+	"spinnerLabel.waterTilesPerDuck": "Water tiles / Duck",
 	"checkbox.queue": "Queue",
 
 	"tooltip.handymenCleanupSpinner":
@@ -71,9 +77,13 @@ export const enGB: Translations = {
 		"The number of entertainers to assign per patrol area; more than 1 makes areas overlap so the tiles-per-staff density is preserved.",
 	"tooltip.entertainersQueueCheckbox":
 		"Whether entertainers also patrol ride queue tiles, in addition to plain pathway tiles.",
+	"tooltip.ducksSpinner":
+		"Owned water tiles per duck. Needed is rounded up; 0 means no ducks. All existing ducks, including player-placed ducks, are created or removed to match Needed.",
 
 	"statRow.hired": "Hired",
 	"statRow.hired.tooltip": "The number of staff of this type currently hired in the park.",
+	"statRow.current": "Current",
+	"statRow.current.tooltip": "The current duck population, including player-placed ducks.",
 	"statRow.needed": "Needed",
 	"statRow.needed.tooltip":
 		'The number of staff of this type needed to patrol the reachable pathway network, assuming the network is split into consecutive (contiguous) sections of "tiles per staff" tiles each.',

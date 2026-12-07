@@ -25,6 +25,10 @@ import {
 import { adjustStaffCounts, assignStaff, refreshHiredAndAssignedStaffCounts } from "./staff";
 import {
 	autoEnabledStore,
+	ducksControlsDisabledStore,
+	ducksCountStore,
+	ducksEnabledStore,
+	ducksNeededStore,
 	entertainersControlsDisabledStore,
 	entertainersEnabledStore,
 	entertainersHiredStore,
@@ -50,6 +54,7 @@ import {
 	mechanicsHiredStore,
 	mechanicsNeededStore,
 	ownedTilesCountStore,
+	ownedWaterTilesCountStore,
 	parkEntranceInfoStore,
 	pathTilesCountStore,
 	progressStore,
@@ -58,7 +63,9 @@ import {
 	scanInProgressStore,
 	staffControlsDisabledStore,
 	statusTextStore,
+	waterTilesPerDuckStore,
 } from "./store";
+import { reconcileDucks, refreshDuckCount } from "./ducks";
 import { hydrateStaffSettings } from "./settings";
 import { resetAutoAreas } from "./staff-auto";
 import { scanFootpathNetwork } from "./scan";
@@ -160,11 +167,20 @@ const computeDifferenceColorToken = function computeDifferenceColorToken(
 	);
 };
 
-const statTable = function statTable(
-	needed: Store<number>,
-	hired: Store<number>,
-	disabled: Store<boolean>,
-): WidgetCreator<FlexiblePosition>[] {
+const statTable = function statTable(options: {
+	needed: Store<number>;
+	hired: Store<number>;
+	disabled: Store<boolean>;
+	currentName?: string;
+	currentTooltip?: string;
+}): WidgetCreator<FlexiblePosition>[] {
+	const {
+		needed,
+		hired,
+		disabled,
+		currentName = t("statRow.hired"),
+		currentTooltip = t("statRow.hired.tooltip"),
+	} = options;
 	const difference = computeDifference(needed, hired);
 	// The colour token forces a text colour that would otherwise override the
 	// greyed-out appearance a label gets from being disabled, so use no colour
@@ -172,9 +188,9 @@ const statTable = function statTable(
 	const differenceColorToken = computeDifferenceColorToken(difference, disabled);
 	return [
 		statRow({
-			name: t("statRow.hired"),
+			name: currentName,
 			value: hired,
-			tooltip: t("statRow.hired.tooltip"),
+			tooltip: currentTooltip,
 			disabled: disabled,
 		}),
 		statRow({
@@ -267,17 +283,18 @@ const parkEntranceStatTable = function parkEntranceStatTable(): WidgetCreator<Fl
 							parkEntranceStatCell(t("parkEntrance.paths"), pathTilesCountStore),
 							parkEntranceStatCell(t("parkEntrance.queues"), queueTilesCountStore),
 							parkEntranceStatCell(t("parkEntrance.garden"), gardenTilesCountStore),
+							parkEntranceStatCell(t("parkEntrance.rideExits"), rideExitCountStore),
 						],
 					}),
 					horizontal({
 						spacing: 6,
 						height: PARK_ENTRANCE_CELL_HEIGHT,
 						content: [
-							parkEntranceStatCell(t("parkEntrance.rideExits"), rideExitCountStore),
 							parkEntranceStatCell(t("parkEntrance.ownedTiles"), ownedTilesCountStore),
+							parkEntranceStatCell(t("parkEntrance.water"), ownedWaterTilesCountStore),
 							label({
 								text: parkEntranceInfoStore,
-								width: "1w",
+								width: "2w",
 								height: PARK_ENTRANCE_CELL_HEIGHT,
 								tooltip: t("parkEntrance.tooltip"),
 							}),
@@ -385,6 +402,9 @@ const staffGroup = function staffGroup(options: {
 	mowerTilesPerStaff?: WritableStore<number>;
 	mowerSpinnerLabel: string;
 	spinnerTooltip: string;
+	currentName?: string;
+	currentTooltip?: string;
+	enabledTooltip?: string;
 }): WidgetCreator<FlexiblePosition> {
 	const {
 		title,
@@ -399,6 +419,9 @@ const staffGroup = function staffGroup(options: {
 		mowerTilesPerStaff,
 		mowerSpinnerLabel,
 		spinnerTooltip,
+		currentName,
+		currentTooltip,
+		enabledTooltip,
 	} = options;
 	return box({
 		text: title,
@@ -413,7 +436,7 @@ const staffGroup = function staffGroup(options: {
 					height: 14,
 					isChecked: enabled,
 					disabled: staffControlsDisabledStore,
-					tooltip: t("staffGroup.enabledTooltip"),
+					tooltip: enabledTooltip ?? t("staffGroup.enabledTooltip"),
 					onChange: function onChange(isChecked) {
 						enabled.set(isChecked);
 					},
@@ -429,7 +452,13 @@ const staffGroup = function staffGroup(options: {
 					mowerSpinnerLabel,
 					controlsDisabled,
 				}),
-				...statTable(needed, hired, controlsDisabled),
+				...statTable({
+					needed: needed,
+					hired: hired,
+					disabled: controlsDisabled,
+					currentName: currentName,
+					currentTooltip: currentTooltip,
+				}),
 			],
 		}),
 	});
@@ -527,7 +556,7 @@ const entertainersGroup = function entertainersGroup(options: {
 						entertainersIncludeQueueStore.set(isChecked);
 					},
 				}),
-				...statTable(needed, hired, controlsDisabled),
+				...statTable({ needed: needed, hired: hired, disabled: controlsDisabled }),
 			],
 		}),
 	});
@@ -552,6 +581,7 @@ const ENTERTAINERS_HEIGHT = GROUP_HEIGHT + ENTERTAINERS_EXTRA_HEIGHT;
 const STACK_HEIGHT = HANDYMEN_HEIGHT + GROUP_HEIGHT + 4; // Handymen + Guards groups + spacing
 const MECHANICS_ENTERTAINERS_STACK_HEIGHT = MECHANICS_HEIGHT + ENTERTAINERS_HEIGHT + 4;
 const COLUMN_ROW_HEIGHT = Math.max(STACK_HEIGHT, MECHANICS_ENTERTAINERS_STACK_HEIGHT);
+const DUCKS_ROW_HEIGHT = GROUP_HEIGHT;
 
 const TOP_ROW_HEIGHT = 50;
 const AUTO_ROW_HEIGHT = 20;
@@ -576,6 +606,8 @@ const WINDOW_HEIGHT =
 	AUTO_ROW_HEIGHT +
 	CONTENT_SPACING +
 	COLUMN_ROW_HEIGHT +
+	CONTENT_SPACING +
+	DUCKS_ROW_HEIGHT +
 	CONTENT_SPACING +
 	PROGRESS_ROW_HEIGHT +
 	CONTENT_SPACING +
@@ -661,6 +693,12 @@ const executeAdjustment = function executeAdjustment(): void {
 	progressStore.set(0);
 	adjustStaffCounts(function onStaffAdjusted() {
 		assignStaff(function onStaffAssigned() {
+			try {
+				reconcileDucks();
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				statusTextStore.set(`${t("status.duckError")}: ${detail}`);
+			}
 			adjustRunInProgressStore.set(false);
 			hasRanAdjustAndAssignStore.set(true);
 			resetAutoAreas();
@@ -823,6 +861,29 @@ const staffManagerWindowTemplate = function staffManagerWindowTemplate(): Window
 					}),
 				],
 			}),
+			horizontal({
+				spacing: 6,
+				height: DUCKS_ROW_HEIGHT,
+				content: [
+					sectionIcon("patrol", t("staffGroup.ducks.title"), DUCKS_ROW_HEIGHT),
+					staffGroup({
+						title: t("staffGroup.ducks.title"),
+						tilesPerStaff: waterTilesPerDuckStore,
+						needed: ducksNeededStore,
+						hired: ducksCountStore,
+						width: "1w",
+						height: DUCKS_ROW_HEIGHT,
+						enabled: ducksEnabledStore,
+						controlsDisabled: ducksControlsDisabledStore,
+						spinnerLabel: t("spinnerLabel.waterTilesPerDuck"),
+						mowerSpinnerLabel: "",
+						spinnerTooltip: t("tooltip.ducksSpinner"),
+						currentName: t("statRow.current"),
+						currentTooltip: t("statRow.current.tooltip"),
+						enabledTooltip: t("staffGroup.ducks.enabledTooltip"),
+					}),
+				],
+			}),
 			separator(),
 			// Progress bar. The filled portion's width is bound to a percentage
 			// scale of the progress fraction; an absolute layout holds the full
@@ -949,6 +1010,7 @@ export const openWindow = function openWindow(): void {
 	hydrateStaffSettings();
 	staffManagerWindowTemplate().open();
 	refreshHiredAndAssignedStaffCounts();
+	refreshDuckCount();
 	if (!scanInProgressStore.get()) {
 		scanFootpathNetwork();
 	}

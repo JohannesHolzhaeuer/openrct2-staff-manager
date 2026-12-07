@@ -7,15 +7,17 @@
 
 ![Staff Manager screenshot](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/raw/main/screenshot.png)
 
-> **Requires OpenRCT2 ≥ 0.5.5.** Patrol-area zoning, nearest-zone assignment and
-> mechanic exit detection rely on the `PathNavigator`/`PathConnection` plugin API
-> introduced in that release, so the plugin will not run on older OpenRCT2 builds.
+> **Requires OpenRCT2 ≥ 0.5.8.** Patrol-area zoning uses the
+> `PathNavigator`/`PathConnection` API introduced in 0.5.5, and automatic duck
+> placement uses the `Duck` scripting API introduced in 0.5.8, so older builds
+> cannot load the plugin.
 
 An [OpenRCT2](https://openrct2.org/) plugin that automates park staff management:
 it splits your paths (and ride **queues**) among **handymen, security guards and
-entertainers**, assigns **mechanics** to ride exits, and can **hire, fire and
-(re)assign** staff so the right number always patrol the right places — sending
-each staff member to their **nearest** free zone.
+entertainers**, assigns **mechanics** to ride exits, keeps a configurable **duck**
+population on owned water, and can **hire, fire and (re)assign** staff so the right
+number always patrol the right places — sending each staff member to their
+**nearest** free zone.
 
 ---
 
@@ -58,6 +60,22 @@ Entertainers have their own controls instead of the generic density spinner:
 - **Busy mechanics are protected.** A mechanic currently servicing a ride is never
   teleported or interrupted; they keep their patrol area but finish their job first.
 
+### 🦆 Ducks
+
+- **Owned-water density.** The **Water tiles / Duck** spinner defaults to **1**. Needed
+  is `ceil(owned water tiles ÷ water tiles per duck)`, so five water tiles with a
+  setting of 2 produce three ducks. A setting of 0 produces no ducks.
+- **Exact population control.** Manual and automatic reconciliation count **all**
+  existing ducks, including ducks placed by the player, create missing ducks at
+  evenly distributed owned-water tile centres, and remove surplus ducks lowest-ID first
+  until the population exactly matches Needed. Duck IDs are recycled, so ID order is
+  deterministic but does not represent a duck's age.
+- **Land and water changes.** Buying water, changing its ownership or raising/lowering
+  water updates the target. Only real park-owned water counts; unowned water and
+  construction-rights-only tiles are excluded.
+- **Opting out removes ducks.** Disabling the Ducks group sets Needed to zero, so the
+  next confirmed adjustment or automatic reconciliation removes all ducks.
+
 ### 🤖 Automatic management
 
 - **Optional auto mode.** A toggle at the bottom of the window keeps staffing
@@ -86,14 +104,16 @@ Entertainers have their own controls instead of the generic density spinner:
 ### 🖥️ UI & behaviour
 
 - One resizable window with a **scan summary** at the top — _Paths_, _Queues_,
-  _Garden_, _Ride exits_ and _Owned tiles_ — refreshed by every run.
+  _Garden_, _Ride exits_, _Owned tiles_ and _Owned water_ — refreshed by every run.
 - Four staff groups (_Handymen_, _Guards_, _Mechanics_, _Entertainers_), each with
   an **Enabled** toggle, its own spinners and a _Hired / Needed / Difference_
   stat table. Handymen have separate **Cleanup** and **Gardening** spinners;
   mechanics need no spinner because they are derived from the ride exits.
+- The **Ducks** group has an **Enabled** toggle, a **Water tiles / Duck** spinner
+  and a _Current / Needed / Difference_ stat table.
 - **Adjust and assign** builds every type's patrol areas from the most recently
-  scanned tiles, preserves suitable existing placements, and only moves staff
-  who need to enter a newly assigned area.
+  scanned tiles, preserves suitable existing placements, only moves staff
+  who need to enter a newly assigned area, and reconciles ducks against owned water.
 - A **continuous progress bar** with a status line below it reports the current
   stage, e.g. _Adjusting staff count..._, _Assigning guards..._, _Done_.
 - A toggle at the bottom shows **Automatic assignment is ON/OFF** next to a
@@ -111,10 +131,10 @@ This plugin is written in TypeScript against the community-maintained
 official OpenRCT2 plugin API typings and is installed as a dev dependency via `npm install`
 (no vendored `.d.ts` file is checked into this repository).
 
-> **Minimum OpenRCT2 version: 0.5.5.** Patrol-area zoning, nearest-zone assignment and
-> mechanic exit detection are built on the `PathNavigator`/`PathConnection` plugin API
-> introduced in that release (see ["How it decides which tiles count"](#how-it-decides-which-tiles-count)),
-> so the plugin no longer runs on older OpenRCT2 builds.
+> **Minimum OpenRCT2 version: 0.5.8.** `PathNavigator`/`PathConnection` power patrol
+> zoning and mechanic exit detection, while the `Duck` scripting API powers duck
+> lookup, creation and removal. The latter was introduced in 0.5.8, so older OpenRCT2
+> builds cannot load this version of the plugin.
 
 ### Prerequisites
 
@@ -229,7 +249,8 @@ If the entrance can't be found, it falls back to seeding from owned path tiles.
 
 ## Automatic staffing
 
-Auto mode (the toggle at the bottom of the window) reacts to two kinds of map edits:
+Auto mode (the toggle at the bottom of the window) reacts to staff-relevant and
+water/land map edits:
 
 - **New footpath / queue tiles.** When a real (non-ghost) path is created, a
   cleanup handyman, guard or entertainer is hired only if **no area of that type
@@ -238,6 +259,10 @@ Auto mode (the toggle at the bottom of the window) reacts to two kinds of map ed
 - **Newly bought land.** A gardening handyman is created only for newly bought land whose
   tile is actually mowable/waterable grass **and** is not yet assigned to a gardening
   handyman; adjacent garden areas are extended up to the mower-tiles/staff cap first.
+- **Duck population control.** The same manual and automatic reconciliation paths create
+  or remove ducks to match the density-derived Needed count exactly. Newly purchased
+  water updates the cache incrementally; water-height and ownership changes schedule a
+  full scan.
 - **Destructive edits and setting changes.** Path/exit removal, ride and relevant terrain/scenery
   edits, external staff roster changes, and changed density/enabled settings schedule one debounced
   full reconciliation rather than incorrect incremental additions.
@@ -276,6 +301,9 @@ off is always possible and cancels queued work.
   but the physical teleport target is the **nearest safely‑placeable** path tile,
   since the game rejects placement on obstructed tiles (benches, scenery, queue TV,
   embedded ride elements, etc.).
+- **External duck edits are reconciled on the next trigger:** ducks created or removed
+  outside Staff Manager are not observable through a dedicated game-action hook. They
+  are included at the next manual pass, map/setting change or automatic reconciliation.
 - **Single‑player focus:** actions are skipped on network clients.
 
 ---
@@ -284,18 +312,19 @@ off is always possible and cancels queued work.
 
 Defaults live in `src/config.ts`; runtime values are shown in the UI and persisted
 with the park's shared storage. A disabled group's Needed count is zero, so the
-next confirmed adjustment fires that group's managed staff; disabling is not a
-"leave them alone" switch.
+next confirmed adjustment fires that group's managed staff or removes its managed
+ducks; disabling is not a "leave them alone" switch.
 
-| Store (default)                         | Purpose                               |
-| --------------------------------------- | ------------------------------------- |
-| `handymenTilesPerStaffStore` (8)        | Path/queue tiles per cleanup handyman |
-| `handymenMowerTilesPerStaffStore` (256) | Garden tiles per gardening handyman   |
-| `guardsTilesPerStaffStore` (16)         | Plain path tiles per guard            |
-| `entertainersTilesPerStaffStore` (16)   | Tiles per entertainer                 |
-| `entertainersPerAreaStore` (2)          | Entertainers assigned per area        |
-| `entertainersIncludeQueueStore` (true)  | Whether entertainers patrol queues    |
-| `*EnabledStore` (true)                  | Whether each staff type is managed    |
+| Store (default)                         | Purpose                                  |
+| --------------------------------------- | ---------------------------------------- |
+| `handymenTilesPerStaffStore` (8)        | Path/queue tiles per cleanup handyman    |
+| `handymenMowerTilesPerStaffStore` (256) | Garden tiles per gardening handyman      |
+| `guardsTilesPerStaffStore` (16)         | Plain path tiles per guard               |
+| `entertainersTilesPerStaffStore` (16)   | Tiles per entertainer                    |
+| `entertainersPerAreaStore` (2)          | Entertainers assigned per area           |
+| `entertainersIncludeQueueStore` (true)  | Whether entertainers patrol queues       |
+| `waterTilesPerDuckStore` (1)            | Owned water tiles per duck               |
+| `*EnabledStore` (true)                  | Whether each staff/duck group is managed |
 
 ---
 
