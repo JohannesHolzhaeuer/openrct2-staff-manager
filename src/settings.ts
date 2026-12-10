@@ -9,9 +9,11 @@ import {
 	handymenEnabledStore,
 	handymenMowerTilesPerStaffStore,
 	handymenTilesPerStaffStore,
+	maximumDuckCountStore,
 	mechanicsEnabledStore,
 	waterTilesPerDuckStore,
 } from "./store";
+import { MAXIMUM_DUCK_COUNT_LIMIT } from "./config";
 import { type WritableStore } from "openrct2-flexui";
 import { gameContext } from "./game";
 
@@ -35,6 +37,12 @@ const NUMBER_SETTINGS: NumberSetting[] = [
 	{ key: "entertainerDensity", store: entertainersTilesPerStaffStore, minimum: 0, maximum: 999 },
 	{ key: "entertainersPerArea", store: entertainersPerAreaStore, minimum: 0, maximum: 999 },
 	{ key: "duckDensity", store: waterTilesPerDuckStore, minimum: 0, maximum: 999 },
+	{
+		key: "maximumDuckCount",
+		store: maximumDuckCountStore,
+		minimum: 0,
+		maximum: MAXIMUM_DUCK_COUNT_LIMIT,
+	},
 ];
 const BOOLEAN_SETTINGS: BooleanSetting[] = [
 	{ key: "entertainersIncludeQueue", store: entertainersIncludeQueueStore },

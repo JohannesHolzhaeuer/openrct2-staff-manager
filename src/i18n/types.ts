@@ -57,6 +57,7 @@ export interface Translations {
 	"spinnerLabel.tilesPerStaff": string;
 	"spinnerLabel.staffPerArea": string;
 	"spinnerLabel.waterTilesPerDuck": string;
+	"spinnerLabel.maximumDucks": string;
 	"checkbox.queue": string;
 
 	"tooltip.handymenCleanupSpinner": string;
@@ -66,6 +67,7 @@ export interface Translations {
 	"tooltip.entertainersPerAreaSpinner": string;
 	"tooltip.entertainersQueueCheckbox": string;
 	"tooltip.ducksSpinner": string;
+	"tooltip.maximumDucks": string;
 
 	"statRow.hired": string;
 	"statRow.hired.tooltip": string;

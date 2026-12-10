@@ -13,12 +13,16 @@ import {
 	ducksCountStore,
 	ducksEnabledStore,
 	ducksNeededStore,
+	maximumDuckCountStore,
+	ownedWaterAreaSizesStore,
 	ownedWaterTilesCountStore,
 	waterTilesPerDuckStore,
 } from "../src/store";
 import { fakeDuck, fakeDuckWithoutId, fakeMap } from "./fake-map";
 import {
+	groupOwnedWaterTiles,
 	lastOwnedWaterTiles,
+	refreshOwnedWaterAreas,
 	resetOwnedWaterTilesForTests,
 	scanFootpathNetwork,
 	updateOwnedWaterTile,
@@ -40,6 +44,8 @@ beforeEach(() => {
 	ducksEnabledStore.set(true);
 	ducksCountStore.set(0);
 	waterTilesPerDuckStore.set(1);
+	maximumDuckCountStore.set(200);
+	ownedWaterAreaSizesStore.set([]);
 });
 
 afterEach(() => {
@@ -73,6 +79,24 @@ describe("owned water scanning", () => {
 		expect(lastOwnedWaterTiles).toEqual([{ x: 0, y: 0, z: 24 }]);
 	});
 
+	it("groups cardinal-adjacent water by height into separate lakes", () => {
+		const tiles = [
+			{ x: 0, y: 0, z: 16 },
+			{ x: 1, y: 0, z: 16 },
+			{ x: 0, y: 1, z: 32 },
+			{ x: 2, y: 0, z: 16 },
+			{ x: 2, y: 1, z: 16 },
+			{ x: 3, y: 1, z: 16 },
+			{ x: 3, y: 0, z: 48 },
+		];
+		const areas = groupOwnedWaterTiles(tiles);
+
+		expect(areas.map((area) => area.length)).toEqual([5, 1, 1]);
+		expect(areas[0].every((tile) => tile.z === 16)).toBe(true);
+		expect(areas[1]).toEqual([{ x: 0, y: 1, z: 32 }]);
+		expect(areas[2]).toEqual([{ x: 3, y: 0, z: 48 }]);
+	});
+
 	it("adds, sorts, replaces and removes incremental owned-water cache entries", () => {
 		const centre = ownedWater(16);
 		const right = ownedWater(32);
@@ -93,6 +117,9 @@ describe("owned water scanning", () => {
 		updateOwnedWaterTile(1, 0);
 		centre.waterHeight = 64;
 		updateOwnedWaterTile(0, 0);
+		refreshOwnedWaterAreas();
+		expect(ownedWaterAreaSizesStore.get()).toEqual([1, 1, 1]);
+		refreshOwnedWaterAreas();
 		expect(lastOwnedWaterTiles).toEqual([
 			{ x: 0, y: 0, z: 64 },
 			{ x: 1, y: 0, z: 32 },
@@ -102,6 +129,8 @@ describe("owned water scanning", () => {
 		lowerRight.hasOwnership = false;
 		updateOwnedWaterTile(1, 1);
 		updateOwnedWaterTile(3, 3);
+		refreshOwnedWaterAreas();
+		expect(ownedWaterAreaSizesStore.get()).toEqual([1, 1]);
 		expect(lastOwnedWaterTiles).toEqual([
 			{ x: 0, y: 0, z: 64 },
 			{ x: 1, y: 0, z: 32 },
@@ -135,17 +164,17 @@ describe("duck population reconciliation", () => {
 		expect(ducks.map((duck) => ({ x: duck.x, y: duck.y, z: duck.z }))).toEqual([
 			{ x: 16, y: 16, z: 16 },
 			{ x: 16, y: 48, z: 16 },
-			{ x: 48, y: 48, z: 16 },
+			{ x: 48, y: 16, z: 16 },
 		]);
 		expect(
 			ducks.every(
-				(duck) => duck.animation === "swim" && !duck.positionFrozen && !duck.animationFrozen,
+				(duck) => duck.animation === "swim" && duck.positionFrozen && !duck.animationFrozen,
 			),
 		).toBe(true);
 		expect(ducksCountStore.get()).toBe(3);
 	});
 
-	it("removes surplus existing ducks oldest-id first and missing ids last", () => {
+	it("retains surplus ducks lowest-ID first and removes ducks without IDs", () => {
 		waterTilesPerDuckStore.set(2);
 		const ducks = [
 			fakeDuckWithoutId(),
@@ -171,11 +200,7 @@ describe("duck population reconciliation", () => {
 
 		reconcileDucks();
 
-		expect(map.getAllEntities("duck").map((duck) => duck.id)).toEqual([
-			fakeDuckWithoutId().id,
-			20,
-			fakeDuckWithoutId().id,
-		]);
+		expect(map.getAllEntities("duck").map((duck) => duck.id)).toEqual([10, 2, 7]);
 		expect(ducksCountStore.get()).toBe(3);
 	});
 
@@ -263,5 +288,90 @@ describe("duck population reconciliation", () => {
 		expect(() => reconcileDucks()).toThrow("duck limit reached");
 		expect(map.getAllEntities("duck")).toHaveLength(1);
 		expect(ducksCountStore.get()).toBe(1);
+	});
+
+	it("places at least one new duck per disjoint lake", () => {
+		waterTilesPerDuckStore.set(10);
+		const map = fakeMap(
+			{ x: 6, y: 3 },
+			{
+				"0,0": { surface: ownedWater() },
+				"1,0": { surface: ownedWater() },
+				"0,1": { surface: ownedWater() },
+				"1,1": { surface: ownedWater() },
+				"0,2": { surface: ownedWater() },
+				"5,0": { surface: ownedWater() },
+			},
+		);
+		scanMap(map);
+		expect(ownedWaterAreaSizesStore.get()).toEqual([5, 1]);
+		expect(ducksNeededStore.get()).toBe(2);
+
+		reconcileDucks();
+		const ducks = map.getAllEntities("duck");
+		expect(ducks.map((duck) => ({ x: duck.x, y: duck.y }))).toEqual([
+			{ x: 16, y: 16 },
+			{ x: 176, y: 16 },
+		]);
+		expect(
+			ducks.every((duck) => duck.positionFrozen && duck.animation === "swim" && duck.z === 16),
+		).toBe(true);
+		expect(ducksCountStore.get()).toBe(2);
+	});
+
+	it("relocates already-flying ducks directly onto their lakes and preserves their ids", () => {
+		waterTilesPerDuckStore.set(10);
+		const map = fakeMap(
+			{ x: 6, y: 2 },
+			{
+				"0,0": { surface: ownedWater() },
+				"5,0": { surface: ownedWater() },
+			},
+			{ ducks: [fakeDuck(50, 16, 16, 496), fakeDuck(1, 176, 16, 496)] },
+		);
+		scanMap(map);
+
+		reconcileDucks();
+		const ducks = map.getAllEntities("duck");
+		expect(ducks.map((duck) => duck.id).toSorted((a, b) => (a ?? 0) - (b ?? 0))).toEqual([1, 50]);
+		expect(ducks.every((duck) => duck.positionFrozen && duck.animation === "swim")).toBe(true);
+		expect(ducks.map((duck) => duck.z)).toEqual([16, 16]);
+		reconcileDucks();
+		expect(map.getAllEntities("duck")).toHaveLength(2);
+	});
+
+	it("lets the maximum count win when there are more lakes than slots", () => {
+		waterTilesPerDuckStore.set(10);
+		maximumDuckCountStore.set(2);
+		const map = fakeMap(
+			{ x: 5, y: 1 },
+			{
+				"0,0": { surface: ownedWater() },
+				"2,0": { surface: ownedWater() },
+				"4,0": { surface: ownedWater() },
+			},
+		);
+		scanMap(map);
+		expect(ducksNeededStore.get()).toBe(2);
+
+		reconcileDucks();
+		const ducks = map.getAllEntities("duck");
+		expect(map.getAllEntities("duck")).toHaveLength(2);
+		expect(ducks.map((duck) => duck.x)).toEqual([16, 80]);
+	});
+
+	it("removes all ducks when the maximum count is zero", () => {
+		maximumDuckCountStore.set(0);
+		const map = fakeMap(
+			{ x: 1, y: 1 },
+			{ "0,0": { surface: ownedWater() } },
+			{ ducks: [fakeDuck(1), fakeDuck(2)] },
+		);
+		scanMap(map);
+		expect(ducksNeededStore.get()).toBe(0);
+
+		reconcileDucks();
+		expect(map.getAllEntities("duck")).toHaveLength(0);
+		expect(ducksCountStore.get()).toBe(0);
 	});
 });

@@ -3,6 +3,7 @@ import {
 	ducksEnabledStore,
 	guardsEnabledStore,
 	guardsTilesPerStaffStore,
+	maximumDuckCountStore,
 	waterTilesPerDuckStore,
 } from "../src/store";
 import { hydrateStaffSettings, resetStaffSettingsForTests } from "../src/settings";
@@ -15,7 +16,8 @@ beforeEach(() => {
 	ctx = new FakeContext();
 	setGameContext(ctx);
 	guardsTilesPerStaffStore.set(16);
-	waterTilesPerDuckStore.set(1);
+	waterTilesPerDuckStore.set(10);
+	maximumDuckCountStore.set(200);
 	ducksEnabledStore.set(true);
 	resetStaffSettingsForTests();
 });
@@ -89,16 +91,28 @@ describe("staff settings persistence", () => {
 		expect(ctx.settings.has("staffManager.settings.v2.guardDensity")).toBe(false);
 	});
 
+	it("rejects duck settings beyond the limits", () => {
+		ctx.settings.set("staffManager.settings.v2.duckDensity", 1000);
+		ctx.settings.set("staffManager.settings.v2.maximumDuckCount", 6401);
+		hydrateStaffSettings();
+		expect(waterTilesPerDuckStore.get()).toBe(10);
+		expect(maximumDuckCountStore.get()).toBe(200);
+	});
+
 	it("hydrates and persists duck settings", () => {
 		ctx.settings.set("staffManager.settings.v2.duckDensity", 7);
+		ctx.settings.set("staffManager.settings.v2.maximumDuckCount", 321);
 		ctx.settings.set("staffManager.settings.v2.ducksEnabled", false);
 		hydrateStaffSettings();
 		expect(waterTilesPerDuckStore.get()).toBe(7);
+		expect(maximumDuckCountStore.get()).toBe(321);
 		expect(ducksEnabledStore.get()).toBe(false);
 
 		waterTilesPerDuckStore.set(11);
+		maximumDuckCountStore.set(333);
 		ducksEnabledStore.set(true);
 		expect(ctx.settings.get("staffManager.settings.v2.duckDensity")).toBe(11);
+		expect(ctx.settings.get("staffManager.settings.v2.maximumDuckCount")).toBe(333);
 		expect(ctx.settings.get("staffManager.settings.v2.ducksEnabled")).toBe(true);
 	});
 });

@@ -10,6 +10,7 @@ import {
 	DEFAULT_HANDYMEN_ENABLED,
 	DEFAULT_HANDYMEN_MOWER_TILES_PER_STAFF,
 	DEFAULT_HANDYMEN_TILES_PER_STAFF,
+	DEFAULT_MAXIMUM_DUCK_COUNT,
 	DEFAULT_MECHANICS_ENABLED,
 	DEFAULT_WATER_TILES_PER_DUCK,
 } from "./config";
@@ -38,6 +39,8 @@ export const rideExitCountStore = flexStore<number>(0);
 export const ownedTilesCountStore = flexStore<number>(0);
 // Tiles with real park ownership and a non-zero surface water height.
 export const ownedWaterTilesCountStore = flexStore<number>(0);
+// Sizes of disconnected same-height water components ("lakes").
+export const ownedWaterAreaSizesStore = flexStore<number[]>([]);
 
 // --- User settings stores ---------------------------------------------------
 export const handymenTilesPerStaffStore = flexStore<number>(DEFAULT_HANDYMEN_TILES_PER_STAFF);
@@ -51,6 +54,7 @@ export const entertainersTilesPerStaffStore = flexStore<number>(
 export const entertainersPerAreaStore = flexStore<number>(DEFAULT_ENTERTAINERS_PER_AREA);
 export const entertainersIncludeQueueStore = flexStore<boolean>(DEFAULT_ENTERTAINERS_INCLUDE_QUEUE);
 export const waterTilesPerDuckStore = flexStore<number>(DEFAULT_WATER_TILES_PER_DUCK);
+export const maximumDuckCountStore = flexStore<number>(DEFAULT_MAXIMUM_DUCK_COUNT);
 
 // Whether each staff type is enabled. When a staff type is disabled, it is
 // treated as needing 0 staff (so "Adjust staff count" fires everyone of that
@@ -164,6 +168,52 @@ export const computeNeededForAreas = function computeNeededForAreas(
 	return areaSizes.reduce(function sumNeeded(sum, size) {
 		return sum + computeNeeded(size, tilesPerStaff);
 	}, 0);
+};
+
+// Allocates ducks by lake. Every lake gets one slot before any lake receives
+// extras. If the global cap prevents full density coverage, extras are handed
+// out one lake at a time in scan order; a cap below the lake count wins.
+export const computeDuckTargetsForAreas = function computeDuckTargetsForAreas(
+	areaSizes: number[],
+	tilesPerDuck: number,
+	maximumDucks: number,
+): number[] {
+	const desired = areaSizes.map(function desiredDucks(size) {
+		return computeNeeded(size, tilesPerDuck);
+	});
+	const desiredTotal = desired.reduce(function sumDucks(sum, count) {
+		return sum + count;
+	}, 0);
+	let remaining = Math.max(0, maximumDucks);
+	if (desiredTotal <= remaining) {
+		return desired;
+	}
+	const targets = desired.map(function noDucksAssigned() {
+		return 0;
+	});
+	// Minimum coverage: one duck per non-empty lake while capacity remains.
+	for (let i = 0; i < targets.length && 0 < remaining; i++) {
+		if (0 < desired[i]) {
+			targets[i] = 1;
+			remaining--;
+		}
+	}
+	// Fill the uncapped density targets without ever dropping a lake's minimum.
+	while (0 < remaining) {
+		let allocated = false;
+		for (let i = 0; i < targets.length && 0 < remaining; i++) {
+			if (targets[i] < desired[i]) {
+				targets[i]++;
+				remaining--;
+				allocated = true;
+			}
+		}
+		/* v8 ignore next -- Cap arithmetic guarantees progress whenever capacity remains. */
+		if (!allocated) {
+			break;
+		}
+	}
+	return targets;
 };
 
 // Handymen are needed both to clean up the path/queue network (Cleanup) and
@@ -300,13 +350,20 @@ export const mechanicsNeededStore = compute(
 	},
 );
 
-// Ducks use one global density over all owned water tiles. Existing ducks,
-// including player-placed ones, count toward this target during reconciliation.
+// Ducks are allocated per lake, with one per lake before density extras.
+// Existing ducks, including player-placed ones, count toward this target.
 const ducksBaseNeededStore = compute(
-	ownedWaterTilesCountStore,
+	ownedWaterAreaSizesStore,
 	waterTilesPerDuckStore,
-	function ducksBaseNeeded(waterTiles: number, tilesPerDuck: number) {
-		return computeNeeded(waterTiles, tilesPerDuck);
+	maximumDuckCountStore,
+	function ducksBaseNeeded(areas: number[], tilesPerDuck: number, maximumDucks: number) {
+		const target = computeDuckTargetsForAreas(areas, tilesPerDuck, maximumDucks).reduce(
+			function sumTargets(sum, count) {
+				return sum + count;
+			},
+			0,
+		);
+		return Math.min(Math.max(0, maximumDucks), target);
 	},
 );
 export const ducksNeededStore = compute(

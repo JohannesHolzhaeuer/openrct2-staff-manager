@@ -63,6 +63,7 @@ export const deDE: Translations = {
 	"spinnerLabel.tilesPerStaff": "Fliesen / Personal",
 	"spinnerLabel.staffPerArea": "Personal / Bereich",
 	"spinnerLabel.waterTilesPerDuck": "Wasser / Ente",
+	"spinnerLabel.maximumDucks": "Maximale Entenzahl",
 	"checkbox.queue": "Warteschlange",
 
 	"tooltip.handymenCleanupSpinner":
@@ -78,7 +79,9 @@ export const deDE: Translations = {
 	"tooltip.entertainersQueueCheckbox":
 		"Ob Maskottchen zusätzlich zu einfachen Wegfliesen auch Warteschlangenfliesen patrouillieren.",
 	"tooltip.ducksSpinner":
-		"Wasserfliesen im Parkeigentum pro Ente. Benötigt wird aufgerundet; 0 bedeutet keine Enten. Alle vorhandenen Enten, auch manuell platzierte, werden erstellt oder entfernt, um Benötigt zu erreichen.",
+		"Wasserfliesen im Parkeigentum pro Ente. Benötigt wird pro Gewässer aufgerundet und durch die maximale Entenzahl begrenzt; 0 bedeutet keine Enten. Jedes Gewässer erhält zuerst eine Ente. Alle Enten werden direkt auf dem Wasser platziert und dort fixiert.",
+	"tooltip.maximumDucks":
+		"Maximale Gesamtzahl der Enten in allen Gewässern (Standard 200). Jedes Gewässer erhält zuerst eine Ente; wenn das Limit kleiner als die Gewässerzahl ist, hat das Limit Vorrang. 0 entfernt alle Enten.",
 
 	"statRow.hired": "Angestellt",
 	"statRow.hired.tooltip": "Die Anzahl des derzeit im Park angestellten Personals dieses Typs.",

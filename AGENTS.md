@@ -192,17 +192,24 @@ exceptions and disabling auto mid-batch. Reset all cached objects/settings/areas
   `waterHeight > 0`) as `lastOwnedWaterTiles`; construction-rights-only/unowned water
   does not count. Scripting `SurfaceElement.waterHeight` is already the converted
   world-Z water-surface height; use it directly for duck spawns.
-- `waterTilesPerDuckStore` is the denominator (default 1). Duck Needed is
-  `ceil(ownedWaterTileCount / waterTilesPerDuck)`; density 0 gives 0 ducks. The
-  Ducks Enabled toggle also forces Needed to 0.
+- Cardinal-adjacent owned water with the same `waterHeight` forms a lake:
+  `lastWaterAreas` / `ownedWaterAreaSizesStore`. `waterTilesPerDuckStore` is the
+  per-lake denominator (default 10). Needed sums each lake's
+  `ceil(waterTileCount / waterTilesPerDuck)` target, so every lake gets at least one
+  duck before extras are allocated. `maximumDuckCountStore` is the global cap
+  (default 200, range 0–6400); density/cap 0 gives 0 ducks. One slot goes to each
+  lake first, then extras are distributed in scan order. When the cap is below the
+  lake count, the cap wins and those requirements conflict. The Ducks Enabled
+  toggle forces all lake targets to 0.
 - Exact population control is intentional: reconciliation counts all ducks, including
-  player-placed ducks, creates missing ducks at tile centres on observed owned water,
-  and removes surplus ducks lowest-ID first (a deterministic order, not duck age — IDs
-  are recycled). Keep this visible in the UI/docs rather
-  than silently changing it to preserve player ducks.
+  player-placed/already-flying ducks, moves retained ducks onto pinned water tiles,
+  preserves IDs within each lake's quota, and removes surplus/out-of-lake ducks
+  lowest-ID first (deterministic, not duck age — IDs are recycled). Keep this visible
+  in the UI/docs rather than silently changing it to preserve flying ducks.
 - Generic `map.createEntity("duck", ...)` only creates/moves the entity; it does not
-  invoke `Duck::create()`. Explicitly clear both freeze flags and set `animation =
-  "swim"` so reused slots do not retain stale animation/flight state.
+  invoke `Duck::create()`. Set `animation = "swim"`, `positionFrozen = true`, and
+  `animationFrozen = false` on both new and retained ducks so they stay directly in
+  the water and self-corrected Z survives lake scans without flight.
 - `src/ducks.ts` reconciles synchronously from the latest completed scan, refreshes
   `ducksCountStore`, and does not mutate ducks on network clients. Manual Adjust and
   assign and automatic full reconciliation call it; incremental land purchases also

@@ -3,6 +3,7 @@ import {
 	gardenAreaSizesStore,
 	gardenTilesCountStore,
 	ownedTilesCountStore,
+	ownedWaterAreaSizesStore,
 	ownedWaterTilesCountStore,
 	parkEntranceInfoStore,
 	pathTilesCountStore,
@@ -1036,6 +1037,45 @@ export const pathComponentWorkCounts = function pathComponentWorkCounts(
 	return groupPathComponents(tiles, includeQueues).map(pathWorkTileCount);
 };
 
+// Groups owned water into disconnected same-height lakes. Water beneath a bridge
+// still belongs to its lake; differing water levels are distinct components.
+export const groupOwnedWaterTiles = function groupOwnedWaterTiles(
+	tiles: CoordsXYZ[],
+): CoordsXYZ[][] {
+	const byKey = new Map<string, CoordsXYZ>();
+	for (const tile of tiles) {
+		byKey.set(tileKey(tile.x, tile.y), tile);
+	}
+	const visited = new Set<string>();
+	const areas: CoordsXYZ[][] = [];
+	const visitLake = function visitLake(start: CoordsXYZ): void {
+		const area: CoordsXYZ[] = [];
+		const stack = [start];
+		visited.add(tileKey(start.x, start.y));
+		while (0 < stack.length) {
+			const current = stack.pop() as CoordsXYZ;
+			area.push(current);
+			for (const offset of CARDINAL_NEIGHBOUR_OFFSETS) {
+				const neighbour = byKey.get(tileKey(current.x + offset.x, current.y + offset.y));
+				if (neighbour && neighbour.z === current.z) {
+					const neighbourKey = tileKey(neighbour.x, neighbour.y);
+					if (!visited.has(neighbourKey)) {
+						visited.add(neighbourKey);
+						stack.push(neighbour);
+					}
+				}
+			}
+		}
+		areas.push(area);
+	};
+	for (const start of tiles) {
+		if (!visited.has(tileKey(start.x, start.y))) {
+			visitLake(start);
+		}
+	}
+	return areas;
+};
+
 // --- Cached scan results (for Assign) ---------------------------------------------
 // The most recent footpath/queue tiles (in graph traversal order, so slicing
 // them into consecutive chunks keeps each chunk spatially local) and garden
@@ -1045,6 +1085,21 @@ export let lastAllPathTiles: PathTileInfo[] = [];
 export let lastGardenAreas: PathTileInfo[][] = [];
 // Owned water surfaces from the latest scan, with tile coordinates and water Z.
 export let lastOwnedWaterTiles: CoordsXYZ[] = [];
+export let lastWaterAreas: CoordsXYZ[][] = [];
+let ownedWaterAreasDirty = true;
+
+export const refreshOwnedWaterAreas = function refreshOwnedWaterAreas(): void {
+	if (!ownedWaterAreasDirty) {
+		return;
+	}
+	lastWaterAreas = groupOwnedWaterTiles(lastOwnedWaterTiles);
+	ownedWaterAreaSizesStore.set(
+		lastWaterAreas.map(function areaSize(area) {
+			return area.length;
+		}),
+	);
+	ownedWaterAreasDirty = false;
+};
 
 // --- Walk-graph components (for incremental auto mode) -----------------------------
 // Lazy connected-component table over the most recent scan's footpath network
@@ -1107,7 +1162,10 @@ export const lastScanComponentOf = function lastScanComponentOf(
 // Test seam only: local plugins normally replace this cache on every full scan.
 export const resetOwnedWaterTilesForTests = function resetOwnedWaterTilesForTests(): void {
 	lastOwnedWaterTiles = [];
+	lastWaterAreas = [];
+	ownedWaterAreasDirty = true;
 	ownedWaterTilesCountStore.set(0);
+	ownedWaterAreaSizesStore.set([]);
 };
 
 // Reclassifies one tile after a land purchase without invalidating the rest of
@@ -1131,6 +1189,7 @@ export const updateOwnedWaterTile = function updateOwnedWaterTile(x: number, y: 
 		lastOwnedWaterTiles.splice(index, 1);
 	}
 	ownedWaterTilesCountStore.set(lastOwnedWaterTiles.length);
+	ownedWaterAreasDirty = true;
 };
 
 // Whether the given tile has at least one footpath element that is not a ghost
@@ -1241,6 +1300,8 @@ const publishScanResults = function publishScanResults(
 	lastAllPathTiles = result.allTiles;
 	lastGardenAreas = gardeningResult.areas;
 	lastOwnedWaterTiles = ownedWaterTiles;
+	ownedWaterAreasDirty = true;
+	refreshOwnedWaterAreas();
 
 	tilesCalculatedStore.set(true);
 

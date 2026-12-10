@@ -16,6 +16,7 @@ import {
 	handymenMowerTilesPerStaffStore,
 	handymenTilesPerStaffStore,
 	hasRanAdjustAndAssignStore,
+	maximumDuckCountStore,
 	mechanicsEnabledStore,
 	parkEntranceInfoStore,
 	scanInProgressStore,
@@ -231,6 +232,7 @@ beforeEach(() => {
 	ducksEnabledStore.set(true);
 	ducksCountStore.set(0);
 	waterTilesPerDuckStore.set(1);
+	maximumDuckCountStore.set(200);
 	openedWindows.length = 0;
 	testGlobal.ui = { width: 800, height: 600 };
 	ctx = new FakeContext();
@@ -422,6 +424,24 @@ describe("openWindow", () => {
 		const onQueueChanged = queue?.onChange as (checked: boolean) => void;
 		onQueueChanged(false);
 		expect(entertainersIncludeQueueStore.get()).toBe(false);
+	});
+
+	it("updates the maximum duck count spinner", async () => {
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		const maximumSpinners: Record<string, unknown>[] = [];
+		visitWidgets(openedWindows[0], (widget) => {
+			if (widget.minimum === 0 && widget.maximum === 6400) {
+				maximumSpinners.push(widget);
+			}
+		});
+		expect(maximumSpinners).toHaveLength(1);
+		const onChange = maximumSpinners[0].onChange;
+		if (typeof onChange !== "function") {
+			throw new Error("Maximum duck count spinner is missing its change callback");
+		}
+		onChange(321);
+		expect(maximumDuckCountStore.get()).toBe(321);
 	});
 
 	it("shows scan status and skips a second scan while one is active", async () => {

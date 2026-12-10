@@ -63,6 +63,7 @@ export const enGB: Translations = {
 	"spinnerLabel.tilesPerStaff": "Tiles / Staff",
 	"spinnerLabel.staffPerArea": "Staff / Area",
 	"spinnerLabel.waterTilesPerDuck": "Water tiles / Duck",
+	"spinnerLabel.maximumDucks": "Maximum ducks",
 	"checkbox.queue": "Queue",
 
 	"tooltip.handymenCleanupSpinner":
@@ -78,7 +79,9 @@ export const enGB: Translations = {
 	"tooltip.entertainersQueueCheckbox":
 		"Whether entertainers also patrol ride queue tiles, in addition to plain pathway tiles.",
 	"tooltip.ducksSpinner":
-		"Owned water tiles per duck. Needed is rounded up; 0 means no ducks. All existing ducks, including player-placed ducks, are created or removed to match Needed.",
+		"Owned water tiles per duck. Needed is rounded up per lake and capped by Maximum ducks; 0 means no ducks. Every lake gets one duck before extras. All existing ducks are placed directly on water and kept frozen there.",
+	"tooltip.maximumDucks":
+		"Maximum total duck population across all lakes (default 200). Each lake gets one duck before extras; if the cap is below the lake count, the cap wins. 0 removes all ducks.",
 
 	"statRow.hired": "Hired",
 	"statRow.hired.tooltip": "The number of staff of this type currently hired in the park.",

@@ -11,6 +11,7 @@ import {
 	handymenEnabledStore,
 	handymenMowerTilesPerStaffStore,
 	handymenTilesPerStaffStore,
+	maximumDuckCountStore,
 	mechanicsEnabledStore,
 	statusTextStore,
 	waterTilesPerDuckStore,
@@ -372,6 +373,7 @@ const subscribeToSettings = function subscribeToSettings(): void {
 		handymenEnabledStore,
 		handymenMowerTilesPerStaffStore,
 		handymenTilesPerStaffStore,
+		maximumDuckCountStore,
 		mechanicsEnabledStore,
 		waterTilesPerDuckStore,
 	];

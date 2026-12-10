@@ -62,14 +62,20 @@ Entertainers have their own controls instead of the generic density spinner:
 
 ### 🦆 Ducks
 
-- **Owned-water density.** The **Water tiles / Duck** spinner defaults to **1**. Needed
-  is `ceil(owned water tiles ÷ water tiles per duck)`, so five water tiles with a
-  setting of 2 produce three ducks. A setting of 0 produces no ducks.
-- **Exact population control.** Manual and automatic reconciliation count **all**
-  existing ducks, including ducks placed by the player, create missing ducks at
-  evenly distributed owned-water tile centres, and remove surplus ducks lowest-ID first
-  until the population exactly matches Needed. Duck IDs are recycled, so ID order is
-  deterministic but does not represent a duck's age.
+- **Owned-water density.** The **Water tiles / Duck** spinner defaults to **10**.
+  Cardinal-adjacent water tiles at the same water height form a lake, and each lake's
+  Needed count is `ceil(lake tiles ÷ water tiles per duck)`. Density 0 produces no ducks.
+- **Every lake first.** Every disconnected lake gets one duck before any extras are
+  distributed. For example, two isolated one-tile ponds get one duck each instead of
+  the global total being rounded down to one. Other ducks are distributed in scan order
+  within the density limits.
+- **Maximum population.** The **Maximum ducks** spinner defaults to **200** (range
+  0–6400) and caps the whole park. Every lake still gets its minimum where the cap
+  permits; when there are more lakes than available slots, the cap takes precedence.
+- **Directly in water, never flying off.** New and existing managed ducks are placed at
+  owned-water tile centres, assigned `swim`, and position-frozen. Reconciliation also
+  moves already-flying ducks directly onto their lakes and preserves their IDs where
+  each lake's quota allows, only removing misplaced or surplus ducks lowest-ID first.
 - **Land and water changes.** Buying water, changing its ownership or raising/lowering
   water updates the target. Only real park-owned water counts; unowned water and
   construction-rights-only tiles are excluded.
@@ -109,8 +115,8 @@ Entertainers have their own controls instead of the generic density spinner:
   an **Enabled** toggle, its own spinners and a _Hired / Needed / Difference_
   stat table. Handymen have separate **Cleanup** and **Gardening** spinners;
   mechanics need no spinner because they are derived from the ride exits.
-- The **Ducks** group has an **Enabled** toggle, a **Water tiles / Duck** spinner
-  and a _Current / Needed / Difference_ stat table.
+- The **Ducks** group has an **Enabled** toggle, **Water tiles / Duck** and
+  **Maximum ducks** spinners, and a _Current / Needed / Difference_ stat table.
 - **Adjust and assign** builds every type's patrol areas from the most recently
   scanned tiles, preserves suitable existing placements, only moves staff
   who need to enter a newly assigned area, and reconciles ducks against owned water.
@@ -323,7 +329,8 @@ ducks; disabling is not a "leave them alone" switch.
 | `entertainersTilesPerStaffStore` (16)   | Tiles per entertainer                    |
 | `entertainersPerAreaStore` (2)          | Entertainers assigned per area           |
 | `entertainersIncludeQueueStore` (true)  | Whether entertainers patrol queues       |
-| `waterTilesPerDuckStore` (1)            | Owned water tiles per duck               |
+| `waterTilesPerDuckStore` (10)           | Owned water tiles per duck, per lake     |
+| `maximumDuckCountStore` (200)           | Maximum total ducks across all lakes     |
 | `*EnabledStore` (true)                  | Whether each staff/duck group is managed |
 
 ---

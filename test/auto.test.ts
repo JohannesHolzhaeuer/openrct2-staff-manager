@@ -11,6 +11,7 @@ import {
 	guardsTilesPerStaffStore,
 	handymenEnabledStore,
 	handymenTilesPerStaffStore,
+	maximumDuckCountStore,
 	mechanicsEnabledStore,
 	ownedWaterTilesCountStore,
 	scanInProgressStore,
@@ -69,6 +70,7 @@ beforeEach(() => {
 	ducksEnabledStore.set(true);
 	ducksCountStore.set(0);
 	waterTilesPerDuckStore.set(1);
+	maximumDuckCountStore.set(200);
 	handymenEnabledStore.set(true);
 	guardsEnabledStore.set(true);
 	entertainersEnabledStore.set(true);
@@ -558,7 +560,7 @@ describe("automatic duck reconciliation", () => {
 		ctx.runAllTimers();
 
 		expect(ducksNeededStore.get()).toBe(1);
-		expect(map.getAllEntities("duck").map((duck) => duck.id)).toEqual([8]);
+		expect(map.getAllEntities("duck").map((duck) => duck.id)).toEqual([3]);
 	});
 
 	it("reports duck creation failures without leaving work queued", () => {

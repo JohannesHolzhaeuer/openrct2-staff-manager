@@ -49,6 +49,7 @@ import {
 	handymenNeededStore,
 	handymenTilesPerStaffStore,
 	hasRanAdjustAndAssignStore,
+	maximumDuckCountStore,
 	mechanicsControlsDisabledStore,
 	mechanicsEnabledStore,
 	mechanicsHiredStore,
@@ -66,6 +67,7 @@ import {
 	waterTilesPerDuckStore,
 } from "./store";
 import { reconcileDucks, refreshDuckCount } from "./ducks";
+import { MAXIMUM_DUCK_COUNT_LIMIT } from "./config";
 import { hydrateStaffSettings } from "./settings";
 import { resetAutoAreas } from "./staff-auto";
 import { scanFootpathNetwork } from "./scan";
@@ -354,8 +356,16 @@ const mowerTilesPerStaffRow = function mowerTilesPerStaffRow(options: {
 	mowerTilesPerStaff: WritableStore<number> | undefined;
 	mowerSpinnerLabel: string;
 	controlsDisabled: Store<boolean>;
+	mowerSpinnerTooltip?: string;
+	mowerMaximum?: number;
 }): WidgetCreator<FlexiblePosition>[] {
-	const { mowerTilesPerStaff, mowerSpinnerLabel, controlsDisabled } = options;
+	const {
+		mowerTilesPerStaff,
+		mowerSpinnerLabel,
+		controlsDisabled,
+		mowerSpinnerTooltip = t("tooltip.handymenGardeningSpinner"),
+		mowerMaximum = 999,
+	} = options;
 	if (!mowerTilesPerStaff) {
 		return [];
 	}
@@ -369,16 +379,16 @@ const mowerTilesPerStaffRow = function mowerTilesPerStaffRow(options: {
 					width: "2w",
 					height: 14,
 					padding: { top: 2 },
-					tooltip: t("tooltip.handymenGardeningSpinner"),
+					tooltip: mowerSpinnerTooltip,
 					disabled: controlsDisabled,
 				}),
 				spinner({
 					value: mowerTilesPerStaff,
 					minimum: 0,
-					maximum: 999,
+					maximum: mowerMaximum,
 					width: "3w",
 					height: 14,
-					tooltip: t("tooltip.handymenGardeningSpinner"),
+					tooltip: mowerSpinnerTooltip,
 					disabled: controlsDisabled,
 					onChange: function onChange(value) {
 						mowerTilesPerStaff.set(value);
@@ -401,6 +411,8 @@ const staffGroup = function staffGroup(options: {
 	spinnerLabel: string;
 	mowerTilesPerStaff?: WritableStore<number>;
 	mowerSpinnerLabel: string;
+	mowerMaximum?: number;
+	mowerSpinnerTooltip?: string;
 	spinnerTooltip: string;
 	currentName?: string;
 	currentTooltip?: string;
@@ -418,6 +430,8 @@ const staffGroup = function staffGroup(options: {
 		spinnerLabel,
 		mowerTilesPerStaff,
 		mowerSpinnerLabel,
+		mowerMaximum,
+		mowerSpinnerTooltip,
 		spinnerTooltip,
 		currentName,
 		currentTooltip,
@@ -451,6 +465,8 @@ const staffGroup = function staffGroup(options: {
 					mowerTilesPerStaff,
 					mowerSpinnerLabel,
 					controlsDisabled,
+					mowerMaximum,
+					mowerSpinnerTooltip,
 				}),
 				...statTable({
 					needed: needed,
@@ -581,7 +597,7 @@ const ENTERTAINERS_HEIGHT = GROUP_HEIGHT + ENTERTAINERS_EXTRA_HEIGHT;
 const STACK_HEIGHT = HANDYMEN_HEIGHT + GROUP_HEIGHT + 4; // Handymen + Guards groups + spacing
 const MECHANICS_ENTERTAINERS_STACK_HEIGHT = MECHANICS_HEIGHT + ENTERTAINERS_HEIGHT + 4;
 const COLUMN_ROW_HEIGHT = Math.max(STACK_HEIGHT, MECHANICS_ENTERTAINERS_STACK_HEIGHT);
-const DUCKS_ROW_HEIGHT = GROUP_HEIGHT;
+const DUCKS_ROW_HEIGHT = GROUP_HEIGHT + HANDYMEN_EXTRA_HEIGHT;
 
 const TOP_ROW_HEIGHT = 50;
 const AUTO_ROW_HEIGHT = 20;
@@ -876,7 +892,10 @@ const staffManagerWindowTemplate = function staffManagerWindowTemplate(): Window
 						enabled: ducksEnabledStore,
 						controlsDisabled: ducksControlsDisabledStore,
 						spinnerLabel: t("spinnerLabel.waterTilesPerDuck"),
-						mowerSpinnerLabel: "",
+						mowerTilesPerStaff: maximumDuckCountStore,
+						mowerSpinnerLabel: t("spinnerLabel.maximumDucks"),
+						mowerMaximum: MAXIMUM_DUCK_COUNT_LIMIT,
+						mowerSpinnerTooltip: t("tooltip.maximumDucks"),
 						spinnerTooltip: t("tooltip.ducksSpinner"),
 						currentName: t("statRow.current"),
 						currentTooltip: t("statRow.current.tooltip"),
