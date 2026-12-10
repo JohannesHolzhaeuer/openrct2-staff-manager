@@ -182,3 +182,40 @@ every build and in CI (`npm run coverage`, which also enforces thresholds). Mock
 exercise `ui.ts`, but `main.test.ts` verifies registration without a real game. Test failure and
 cancellation paths as well as pure helpers: delayed hires, action errors, overlapping scans, queue
 exceptions and disabling auto mid-batch. Reset all cached objects/settings/areas between tests.
+
+## Automatic ducks
+
+- Requires OpenRCT2 0.5.8's `Duck` scripting API (`map.getAllEntities("duck")`,
+  `map.createEntity("duck", ...)` and `Entity.remove`). `src/main.ts` sets
+  `minApiVersion`/`targetApiVersion` to 127 and the documented minimum is 0.5.8.
+- `src/scan.ts` records real owned water tiles (`SurfaceElement.hasOwnership` and
+  `waterHeight > 0`) as `lastOwnedWaterTiles`; construction-rights-only/unowned water
+  does not count. Scripting `SurfaceElement.waterHeight` is already the converted
+  world-Z water-surface height; use it directly for duck spawns.
+- Cardinal-adjacent owned water with the same `waterHeight` forms a lake:
+  `lastWaterAreas` / `ownedWaterAreaSizesStore`. `waterTilesPerDuckStore` is the
+  per-lake denominator (default 10). Needed sums each lake's
+  `ceil(waterTileCount / waterTilesPerDuck)` target, so every lake gets at least one
+  duck before extras are allocated. `maximumDuckCountStore` is the global cap
+  (default 200, range 0–6400); density/cap 0 gives 0 ducks. One slot goes to each
+  lake first, then extras are distributed in scan order. When the cap is below the
+  lake count, the cap wins and those requirements conflict. The Ducks Enabled
+  toggle forces all lake targets to 0.
+- Exact population control is intentional: reconciliation counts all ducks, including
+  player-placed/already-flying ducks, places new and retained ducks directly on water,
+  preserves IDs within each lake's quota, and removes surplus/out-of-lake ducks
+  lowest-ID first (deterministic, not duck age — IDs are recycled). Keep this visible
+  in the UI/docs rather than silently changing it to preserve flying ducks.
+- Generic `map.createEntity("duck", ...)` only creates/moves the entity; it does not
+  invoke `Duck::create()`. Set `animation = "swim"`, `positionFrozen = false`, and
+  `animationFrozen = false` on both new and retained ducks, starting each placement on
+  water but then allowing natural takeoff, swimming and migration.
+- Reconciliation requires a completed map scan (`tilesCalculatedStore`). Before the
+  first completed scan, refresh the count but do not create, move or delete ducks;
+  incremental water edits must never turn an incomplete cache into mass duck removal.
+- `src/ducks.ts` reconciles synchronously from the latest completed scan, refreshes
+  `ducksCountStore`, and does not mutate ducks on network clients. Manual Adjust and
+  assign and automatic full reconciliation call it; incremental land purchases also
+  update the water-tile cache before calling it. Water-height and ownership changes
+  use the existing debounced full reconciliation. Preserve auto generation checks and
+  catch failures so duck errors never wedge the worker.

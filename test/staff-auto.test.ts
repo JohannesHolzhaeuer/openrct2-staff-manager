@@ -1,6 +1,15 @@
 import { FakeContext, fakeObjects } from "./fake-context";
 import { type FakeTileSpec, fakeMap, fakeRide, fakeStaffWithPatrol } from "./fake-map";
 import {
+	type GameMap,
+	resetGameContext,
+	resetGameMap,
+	resetGameObjects,
+	setGameContext,
+	setGameMap,
+	setGameObjects,
+} from "../src/game";
+import {
 	HANDYMAN_ORDERS_CLEANUP,
 	HANDYMAN_ORDERS_GARDENING,
 	STAFF_TYPE_ID_MECHANIC,
@@ -25,14 +34,6 @@ import {
 	isAutoHireInFlight,
 	resetAutoAreas,
 } from "../src/staff-auto";
-import {
-	resetGameContext,
-	resetGameMap,
-	resetGameObjects,
-	setGameContext,
-	setGameMap,
-	setGameObjects,
-} from "../src/game";
 import { scanFootpathNetwork } from "../src/scan";
 
 let ctx: FakeContext = new FakeContext();

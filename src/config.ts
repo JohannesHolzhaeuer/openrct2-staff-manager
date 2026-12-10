@@ -9,12 +9,16 @@ export const DEFAULT_GUARDS_TILES_PER_STAFF = 16;
 export const DEFAULT_ENTERTAINERS_TILES_PER_STAFF = 16;
 export const DEFAULT_ENTERTAINERS_PER_AREA = 2;
 export const DEFAULT_ENTERTAINERS_INCLUDE_QUEUE = true;
+export const DEFAULT_WATER_TILES_PER_DUCK = 10;
+export const DEFAULT_MAXIMUM_DUCK_COUNT = 200;
+export const MAXIMUM_DUCK_COUNT_LIMIT = 6400;
 
 // Whether each staff type is managed by default.
 export const DEFAULT_HANDYMEN_ENABLED = true;
 export const DEFAULT_GUARDS_ENABLED = true;
 export const DEFAULT_ENTERTAINERS_ENABLED = true;
 export const DEFAULT_MECHANICS_ENABLED = true;
+export const DEFAULT_DUCKS_ENABLED = true;
 
 // Whether automatic adjust+assign is enabled by default (can be persisted in
 // context.sharedStorage).

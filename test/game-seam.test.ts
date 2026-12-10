@@ -7,6 +7,7 @@ import {
 	resetGameMap,
 	resetGameObjects,
 } from "../src/game";
+import { fakeDuck } from "./fake-map";
 
 // The real delegates forward to the OpenRCT2 `objectManager` / `map` /
 // `context` globals. Every other test swaps in fakes via the set*Game*()
@@ -23,7 +24,8 @@ interface TestGlobal {
 		size: CoordsXY;
 		rides: unknown[];
 		getTile(x: number, y: number): unknown;
-		getAllEntities(type: "staff"): unknown[];
+		getAllEntities(type: "staff" | "duck"): unknown[];
+		createEntity(type: "duck", initializer: CoordsXYZ): Duck;
 		getPathNavigator: (...args: unknown[]) => unknown;
 	};
 	context?: {
@@ -59,6 +61,8 @@ beforeEach(() => {
 		rides: [],
 		getTile: (): unknown => ({}) as unknown,
 		getAllEntities: (): unknown[] => [],
+		createEntity: (_type: "duck", initializer: CoordsXYZ): Duck =>
+			fakeDuck(1, initializer.x, initializer.y, initializer.z),
 		getPathNavigator: (): undefined => undefined,
 	};
 	testGlobal.context = {
@@ -133,6 +137,24 @@ describe("real GameMap delegate", () => {
 		const staff = [{ id: 1 } as unknown as Staff];
 		map.getAllEntities = () => staff;
 		expect(gameMap().getAllEntities("staff")).toBe(staff);
+	});
+
+	it("forwards duck lookups and creation to the map global", () => {
+		const map = stubMap();
+		const ducks = [fakeDuck(7)];
+		map.getAllEntities = () => ducks;
+		expect(gameMap().getAllEntities("duck")).toBe(ducks);
+
+		const position = { x: 48, y: 80, z: 16 };
+		const created = gameMap().createEntity("duck", position);
+		expect(created).toBeDefined();
+		if (!created) {
+			throw new Error("duck creation returned undefined");
+		}
+		expect(created.type).toBe("duck");
+		expect(created.x).toBe(48);
+		expect(created.y).toBe(80);
+		expect(created.z).toBe(16);
 	});
 
 	it("forwards getPathNavigator to the map global", () => {

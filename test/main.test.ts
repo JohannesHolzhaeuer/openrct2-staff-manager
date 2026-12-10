@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // without a real game runtime, the OpenRCT2 globals it touches (registerPlugin,
 // ui, initAuto's dependencies) are stubbed on globalThis before importing it.
 interface TestGlobal {
-	registerPlugin?: (metadata: { main: () => void }) => void;
+	registerPlugin?: (metadata: {
+		main: () => void;
+		minApiVersion: number;
+		targetApiVersion: number;
+	}) => void;
 	ui?: { registerMenuItem: (name: string, callback: () => void) => void };
 	context?: {
 		sharedStorage: {
@@ -20,11 +24,14 @@ interface TestGlobal {
 const testGlobal = globalThis as unknown as TestGlobal;
 
 let capturedMain: (() => void) | undefined = undefined;
+let capturedApiVersions: number[] = [];
 
 beforeEach(() => {
 	capturedMain = undefined;
-	testGlobal.registerPlugin = (metadata: { main: () => void }): void => {
+	capturedApiVersions = [];
+	testGlobal.registerPlugin = (metadata): void => {
 		capturedMain = metadata.main;
+		capturedApiVersions = [metadata.minApiVersion, metadata.targetApiVersion];
 	};
 	testGlobal.context = {
 		sharedStorage: {
@@ -56,6 +63,7 @@ describe("main", () => {
 	it("registers the plugin with a main entrypoint on import", async () => {
 		await import("../src/main");
 		expect(capturedMain).toBeTypeOf("function");
+		expect(capturedApiVersions).toEqual([127, 127]);
 	});
 
 	it("registers a menu item when the ui global is available", async () => {

@@ -1,4 +1,5 @@
 import {
+	ducksEnabledStore,
 	entertainersEnabledStore,
 	entertainersIncludeQueueStore,
 	entertainersPerAreaStore,
@@ -8,8 +9,11 @@ import {
 	handymenEnabledStore,
 	handymenMowerTilesPerStaffStore,
 	handymenTilesPerStaffStore,
+	maximumDuckCountStore,
 	mechanicsEnabledStore,
+	waterTilesPerDuckStore,
 } from "./store";
+import { MAXIMUM_DUCK_COUNT_LIMIT } from "./config";
 import { type WritableStore } from "openrct2-flexui";
 import { gameContext } from "./game";
 
@@ -32,6 +36,13 @@ const NUMBER_SETTINGS: NumberSetting[] = [
 	{ key: "gardeningDensity", store: handymenMowerTilesPerStaffStore, minimum: 0, maximum: 999 },
 	{ key: "entertainerDensity", store: entertainersTilesPerStaffStore, minimum: 0, maximum: 999 },
 	{ key: "entertainersPerArea", store: entertainersPerAreaStore, minimum: 0, maximum: 999 },
+	{ key: "duckDensity", store: waterTilesPerDuckStore, minimum: 0, maximum: 999 },
+	{
+		key: "maximumDuckCount",
+		store: maximumDuckCountStore,
+		minimum: 0,
+		maximum: MAXIMUM_DUCK_COUNT_LIMIT,
+	},
 ];
 const BOOLEAN_SETTINGS: BooleanSetting[] = [
 	{ key: "entertainersIncludeQueue", store: entertainersIncludeQueueStore },
@@ -39,6 +50,7 @@ const BOOLEAN_SETTINGS: BooleanSetting[] = [
 	{ key: "guardsEnabled", store: guardsEnabledStore },
 	{ key: "handymenEnabled", store: handymenEnabledStore },
 	{ key: "mechanicsEnabled", store: mechanicsEnabledStore },
+	{ key: "ducksEnabled", store: ducksEnabledStore },
 ];
 
 let hydrated = false;

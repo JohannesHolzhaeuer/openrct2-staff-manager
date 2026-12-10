@@ -11,7 +11,7 @@ import {
 	classifyHandyman,
 } from "../src/staff";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { computeNeeded, computeNeededForAreas } from "../src/store";
+import { computeDuckTargetsForAreas, computeNeeded, computeNeededForAreas } from "../src/store";
 
 // Stub the OpenRCT2 global `map` object so functions that read map.size work.
 const testGlobal = globalThis as unknown as { map?: { size: CoordsXY } };
@@ -41,6 +41,32 @@ describe("computeNeededForAreas", () => {
 	it("rounds each disconnected component independently", () => {
 		expect(computeNeededForAreas([8, 8], 16, 16)).toBe(2);
 		expect(computeNeededForAreas([], 16, 16)).toBe(1);
+	});
+});
+
+describe("computeDuckTargetsForAreas", () => {
+	it("returns full per-lake density targets without adjustment when they fit", () => {
+		expect(computeDuckTargetsForAreas([1, 25, 5], 10, 200)).toEqual([1, 3, 1]);
+	});
+
+	it("keeps one duck per lake before distributing capped extras", () => {
+		expect(computeDuckTargetsForAreas([25, 5], 10, 3)).toEqual([2, 1]);
+		expect(computeDuckTargetsForAreas([25, 5], 10, 4)).toEqual([3, 1]);
+	});
+
+	it("ignores empty lake entries and preserves full lakes while allocating extras", () => {
+		expect(computeDuckTargetsForAreas([0, 25, 5], 10, 2)).toEqual([0, 1, 1]);
+		expect(computeDuckTargetsForAreas([25, 5, 25, 5], 10, 6)).toEqual([2, 1, 2, 1]);
+	});
+
+	it("lets the cap win when there are more lakes than duck slots", () => {
+		expect(computeDuckTargetsForAreas([1, 1, 1], 10, 2)).toEqual([1, 1, 0]);
+		expect(computeDuckTargetsForAreas([1, 1, 1], 10, 0)).toEqual([0, 0, 0]);
+	});
+
+	it("handles empty lakes and a zero density", () => {
+		expect(computeDuckTargetsForAreas([], 0, 200)).toEqual([]);
+		expect(computeDuckTargetsForAreas([25], 10, -1)).toEqual([0]);
 	});
 });
 

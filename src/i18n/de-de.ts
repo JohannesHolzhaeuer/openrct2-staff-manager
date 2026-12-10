@@ -12,8 +12,9 @@ export const deDE: Translations = {
 	"parkEntrance.garden": "Garten",
 	"parkEntrance.rideExits": "Ausgänge",
 	"parkEntrance.ownedTiles": "Grundstücksfliesen",
+	"parkEntrance.water": "Wasser",
 	"parkEntrance.tooltip":
-		"Zusammenfassung der letzten Kartenabtastung: Wegfliesen, Warteschlangenfliesen, Gartenfliesen, Fahrgeschäftsausgänge und Gesamtzahl der Grundstücksfliesen. Aktualisiert durch Personalanzahl anpassen/Zuweisen.",
+		"Zusammenfassung der letzten Kartenabtastung: Weg-, Warteschlangen-, Garten-, Fahrgeschäftsausgangs-, Grundstücks- und Wasserfliesen. Aktualisiert durch Personalanzahl anpassen/Zuweisen.",
 
 	"applyMessage.tooltip": "Reserviert für Statusmeldungen nach Personalanzahl anpassen/Zuweisen.",
 	"apply.preview": "Vorschau: {0} einstellen, {1} entlassen, bis zu {2} neu zuweisen.",
@@ -27,7 +28,7 @@ export const deDE: Translations = {
 	"auto.on": "Automatische Zuweisung ist AN",
 	"auto.off": "Automatische Zuweisung ist AUS",
 	"auto.tooltip":
-		"Den Park automatisch neu scannen und Personal anpassen/zuweisen, sobald sich Wege, Fahrgeschäfte, Ausgänge oder der Parkeingang ändern.",
+		"Den Park automatisch neu scannen und Personal sowie Enten abgleichen, sobald sich Wege, Fahrgeschäfte, Ausgänge, der Parkeingang, Grundstücke oder der Wasserstand ändern.",
 
 	"status.assigningHandymen": "Hausmeister werden zugewiesen...",
 	"status.assigningGuards": "Wachleute werden zugewiesen...",
@@ -38,6 +39,7 @@ export const deDE: Translations = {
 	"status.scanning": "Der Park wird gescannt...",
 	"status.reconciling": "Personal wird mit dem Park abgeglichen...",
 	"status.autoError": "Automatische Personalzuweisung konnte nicht abgeschlossen werden",
+	"status.duckError": "Entenbestand konnte nicht aktualisiert werden",
 
 	"button.adjustAndAssign": "Anpassen und zuweisen",
 	"button.adjustAndAssign.tooltip":
@@ -52,11 +54,16 @@ export const deDE: Translations = {
 	"staffGroup.entertainers.title": "Maskottchen",
 	"staffGroup.entertainers.enabledTooltip":
 		"Ob Maskottchen verwaltet werden. Deaktivieren setzt Bedarf auf null; die nächste bestätigte Anpassung entlässt sie.",
+	"staffGroup.ducks.title": "Enten",
+	"staffGroup.ducks.enabledTooltip":
+		"Ob Enten verwaltet werden. Deaktivieren setzt Benötigt auf null; die nächste bestätigte Anpassung oder der nächste automatische Abgleich entfernt alle Enten.",
 
 	"spinnerLabel.cleanup": "Reinigung",
 	"spinnerLabel.gardening": "Gartenarbeit",
 	"spinnerLabel.tilesPerStaff": "Fliesen / Personal",
 	"spinnerLabel.staffPerArea": "Personal / Bereich",
+	"spinnerLabel.waterTilesPerDuck": "Wasser / Ente",
+	"spinnerLabel.maximumDucks": "Maximale Entenzahl",
 	"checkbox.queue": "Warteschlange",
 
 	"tooltip.handymenCleanupSpinner":
@@ -71,9 +78,15 @@ export const deDE: Translations = {
 		"Die Anzahl der Maskottchen, die pro Patrouillenbereich zugewiesen werden; mehr als 1 lässt Bereiche überlappen, damit die Fliesen-pro-Personal-Dichte erhalten bleibt.",
 	"tooltip.entertainersQueueCheckbox":
 		"Ob Maskottchen zusätzlich zu einfachen Wegfliesen auch Warteschlangenfliesen patrouillieren.",
+	"tooltip.ducksSpinner":
+		"Wasserfliesen im Parkeigentum pro Ente. Benötigt wird pro Gewässer aufgerundet und durch die maximale Entenzahl begrenzt; 0 bedeutet keine Enten. Jedes Gewässer erhält zuerst eine Ente. Alle Enten werden direkt auf dem Wasser platziert, dürfen aber frei schwimmen oder davonfliegen.",
+	"tooltip.maximumDucks":
+		"Maximale Gesamtzahl der Enten in allen Gewässern (Standard 200). Jedes Gewässer erhält zuerst eine Ente; wenn das Limit kleiner als die Gewässerzahl ist, hat das Limit Vorrang. 0 entfernt alle Enten.",
 
 	"statRow.hired": "Angestellt",
 	"statRow.hired.tooltip": "Die Anzahl des derzeit im Park angestellten Personals dieses Typs.",
+	"statRow.current": "Vorhanden",
+	"statRow.current.tooltip": "Der aktuelle Entenbestand, einschließlich manuell platzierter Enten.",
 	"statRow.needed": "Benötigt",
 	"statRow.needed.tooltip":
 		'Die Anzahl des Personals dieses Typs, das benötigt wird, um das erreichbare Wegnetz zu patrouillieren, unter der Annahme, dass das Netz in aufeinanderfolgende (zusammenhängende) Abschnitte von jeweils "Fliesen pro Personal" Fliesen aufgeteilt wird.',

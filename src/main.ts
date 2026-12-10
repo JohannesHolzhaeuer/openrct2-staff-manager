@@ -19,7 +19,7 @@ registerPlugin({
 	authors: ["Johannes Holzhäuer"],
 	type: "local",
 	licence: "MIT",
-	minApiVersion: 122,
-	targetApiVersion: 124,
+	minApiVersion: 127,
+	targetApiVersion: 127,
 	main: main,
 });

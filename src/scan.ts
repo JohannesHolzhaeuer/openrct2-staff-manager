@@ -3,6 +3,8 @@ import {
 	gardenAreaSizesStore,
 	gardenTilesCountStore,
 	ownedTilesCountStore,
+	ownedWaterAreaSizesStore,
+	ownedWaterTilesCountStore,
 	parkEntranceInfoStore,
 	pathTilesCountStore,
 	plainPathAreaSizesStore,
@@ -766,6 +768,7 @@ const findGrassSurfaceStyleIndices = function findGrassSurfaceStyleIndices(): Se
 interface GardeningSweepState {
 	gardenTiles: number;
 	ownedTiles: number;
+	ownedWaterTiles: CoordsXYZ[];
 	isGardenTile: Set<string>;
 	connectorKeys: Set<string>;
 	surfacesByKey: Map<string, SurfaceElement | undefined>;
@@ -776,6 +779,7 @@ const newGardeningSweepState = function newGardeningSweepState(): GardeningSweep
 	return {
 		gardenTiles: 0,
 		ownedTiles: 0,
+		ownedWaterTiles: [],
 		isGardenTile: new Set<string>(),
 		// Owned footpath tiles that act as walkable connectors between garden work
 		// tiles, so a gardener can reach (and join) grass areas split by a path.
@@ -801,6 +805,10 @@ const scanGardeningColumn = function scanGardeningColumn(
 			const surface = findSurfaceElement(tile);
 			const tileKeyStr = tileKey(x, y);
 			state.surfacesByKey.set(tileKeyStr, surface);
+			if (surface && 0 < surface.waterHeight) {
+				// The scripting waterHeight getter already returns world-Z height.
+				state.ownedWaterTiles.push({ x: x, y: y, z: surface.waterHeight });
+			}
 			if (!hasBlockingElement(tile, surfaceBaseZOr0(surface))) {
 				const footpaths = findFootpathElementsOnTile(tile);
 				if (0 < footpaths.length) {
@@ -1029,6 +1037,45 @@ export const pathComponentWorkCounts = function pathComponentWorkCounts(
 	return groupPathComponents(tiles, includeQueues).map(pathWorkTileCount);
 };
 
+// Groups owned water into disconnected same-height lakes. Water beneath a bridge
+// still belongs to its lake; differing water levels are distinct components.
+export const groupOwnedWaterTiles = function groupOwnedWaterTiles(
+	tiles: CoordsXYZ[],
+): CoordsXYZ[][] {
+	const byKey = new Map<string, CoordsXYZ>();
+	for (const tile of tiles) {
+		byKey.set(tileKey(tile.x, tile.y), tile);
+	}
+	const visited = new Set<string>();
+	const areas: CoordsXYZ[][] = [];
+	const visitLake = function visitLake(start: CoordsXYZ): void {
+		const area: CoordsXYZ[] = [];
+		const stack = [start];
+		visited.add(tileKey(start.x, start.y));
+		while (0 < stack.length) {
+			const current = stack.pop() as CoordsXYZ;
+			area.push(current);
+			for (const offset of CARDINAL_NEIGHBOUR_OFFSETS) {
+				const neighbour = byKey.get(tileKey(current.x + offset.x, current.y + offset.y));
+				if (neighbour && neighbour.z === current.z) {
+					const neighbourKey = tileKey(neighbour.x, neighbour.y);
+					if (!visited.has(neighbourKey)) {
+						visited.add(neighbourKey);
+						stack.push(neighbour);
+					}
+				}
+			}
+		}
+		areas.push(area);
+	};
+	for (const start of tiles) {
+		if (!visited.has(tileKey(start.x, start.y))) {
+			visitLake(start);
+		}
+	}
+	return areas;
+};
+
 // --- Cached scan results (for Assign) ---------------------------------------------
 // The most recent footpath/queue tiles (in graph traversal order, so slicing
 // them into consecutive chunks keeps each chunk spatially local) and garden
@@ -1036,6 +1083,23 @@ export const pathComponentWorkCounts = function pathComponentWorkCounts(
 // patrol areas without re-scanning the map.
 export let lastAllPathTiles: PathTileInfo[] = [];
 export let lastGardenAreas: PathTileInfo[][] = [];
+// Owned water surfaces from the latest scan, with tile coordinates and water Z.
+export let lastOwnedWaterTiles: CoordsXYZ[] = [];
+export let lastWaterAreas: CoordsXYZ[][] = [];
+let ownedWaterAreasDirty = true;
+
+export const refreshOwnedWaterAreas = function refreshOwnedWaterAreas(): void {
+	if (!ownedWaterAreasDirty) {
+		return;
+	}
+	lastWaterAreas = groupOwnedWaterTiles(lastOwnedWaterTiles);
+	ownedWaterAreaSizesStore.set(
+		lastWaterAreas.map(function areaSize(area) {
+			return area.length;
+		}),
+	);
+	ownedWaterAreasDirty = false;
+};
 
 // --- Walk-graph components (for incremental auto mode) -----------------------------
 // Lazy connected-component table over the most recent scan's footpath network
@@ -1094,6 +1158,39 @@ export const lastScanComponentOf = function lastScanComponentOf(
 // A single tile can carry a footpath (plain or queue) and garden/owned state.
 // These helpers inspect just one tile so automatic mode can decide what to do with a
 // freshly placed path/queue tile or a newly bought land tile, without a full scan.
+
+// Test seam only: local plugins normally replace this cache on every full scan.
+export const resetOwnedWaterTilesForTests = function resetOwnedWaterTilesForTests(): void {
+	lastOwnedWaterTiles = [];
+	lastWaterAreas = [];
+	ownedWaterAreasDirty = true;
+	ownedWaterTilesCountStore.set(0);
+	ownedWaterAreaSizesStore.set([]);
+};
+
+// Reclassifies one tile after a land purchase without invalidating the rest of
+// the last full scan. Other ownership/water changes use full reconciliation.
+export const updateOwnedWaterTile = function updateOwnedWaterTile(x: number, y: number): void {
+	const index = lastOwnedWaterTiles.findIndex(function atTile(tile) {
+		return tile.x === x && tile.y === y;
+	});
+	const surface = findSurfaceElement(gameMap().getTile(x, y));
+	if (surface?.hasOwnership && 0 < surface.waterHeight) {
+		const waterTile = { x: x, y: y, z: surface.waterHeight };
+		if (0 <= index) {
+			lastOwnedWaterTiles[index] = waterTile;
+		} else {
+			lastOwnedWaterTiles.push(waterTile);
+			lastOwnedWaterTiles.sort(function byMapOrder(a, b) {
+				return a.x - b.x || a.y - b.y;
+			});
+		}
+	} else if (0 <= index) {
+		lastOwnedWaterTiles.splice(index, 1);
+	}
+	ownedWaterTilesCountStore.set(lastOwnedWaterTiles.length);
+	ownedWaterAreasDirty = true;
+};
 
 // Whether the given tile has at least one footpath element that is not a ghost
 // (hover/preview) placement. OpenRCT2 fires `action.execute` for ghost paths
@@ -1188,6 +1285,7 @@ const publishScanResults = function publishScanResults(
 		areas: PathTileInfo[][];
 		workCounts: number[];
 	},
+	ownedWaterTiles: CoordsXYZ[],
 ): void {
 	pathTilesCountStore.set(result.pathTiles.length);
 	queueTilesCountStore.set(result.queueTiles.length);
@@ -1197,9 +1295,13 @@ const publishScanResults = function publishScanResults(
 	gardenAreaSizesStore.set(gardeningResult.workCounts);
 	rideExitCountStore.set(countRideExits());
 	ownedTilesCountStore.set(gardeningResult.ownedTiles);
+	ownedWaterTilesCountStore.set(ownedWaterTiles.length);
 
 	lastAllPathTiles = result.allTiles;
 	lastGardenAreas = gardeningResult.areas;
+	lastOwnedWaterTiles = ownedWaterTiles;
+	ownedWaterAreasDirty = true;
+	refreshOwnedWaterAreas();
 
 	tilesCalculatedStore.set(true);
 
@@ -1262,7 +1364,7 @@ export const scanFootpathNetwork = function scanFootpathNetwork(
 			gameContext().setTimeout(stepGardening, SCAN_TICK_DELAY);
 			return;
 		}
-		publishScanResults(result, groupGardeningTiles(state));
+		publishScanResults(result, groupGardeningTiles(state), state.ownedWaterTiles);
 		scanInProgressStore.set(false);
 		if (!hasEntrance) {
 			parkEntranceInfoStore.set(t("parkEntrance.notFound"));

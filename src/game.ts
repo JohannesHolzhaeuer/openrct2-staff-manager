@@ -7,11 +7,20 @@ export interface GameMap {
 	readonly rides: Ride[];
 	getTile(x: number, y: number): Tile;
 	getAllEntities(type: "staff"): Staff[];
+	getAllEntities(type: "duck"): Duck[];
+	createEntity(type: "duck", initializer: CoordsXYZ): Duck | undefined;
 	// Exposes the footpath network as a graph (OpenRCT2 >= 0.5.5). Returns
 	// null when there is no footpath at the given position, matching the
 	// real API's contract.
 	getPathNavigator(position: CoordsXYZ, options?: PathNavigationOptions): PathNavigator | null;
 }
+
+const getAllEntities = function getAllEntities(type: "staff" | "duck"): Staff[] | Duck[] {
+	if ("staff" === type) {
+		return map.getAllEntities(type);
+	}
+	return map.getAllEntities(type);
+};
 
 // Delegates to the real global. Kept lazy: the global does not exist while the
 // module is being evaluated in a test process.
@@ -25,8 +34,9 @@ const realGameMap: GameMap = {
 	getTile(x: number, y: number): Tile {
 		return map.getTile(x, y);
 	},
-	getAllEntities(type: "staff"): Staff[] {
-		return map.getAllEntities(type);
+	getAllEntities: getAllEntities as GameMap["getAllEntities"],
+	createEntity(type: "duck", initializer: CoordsXYZ): Duck | undefined {
+		return map.createEntity(type, initializer) as Duck | undefined;
 	},
 	getPathNavigator(position: CoordsXYZ, options?: PathNavigationOptions): PathNavigator | null {
 		return map.getPathNavigator(position, options);
