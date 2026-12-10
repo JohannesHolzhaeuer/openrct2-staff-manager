@@ -210,6 +210,9 @@ exceptions and disabling auto mid-batch. Reset all cached objects/settings/areas
   invoke `Duck::create()`. Set `animation = "swim"`, `positionFrozen = false`, and
   `animationFrozen = false` on both new and retained ducks, starting each placement on
   water but then allowing natural takeoff, swimming and migration.
+- Reconciliation requires a completed map scan (`tilesCalculatedStore`). Before the
+  first completed scan, refresh the count but do not create, move or delete ducks;
+  incremental water edits must never turn an incomplete cache into mass duck removal.
 - `src/ducks.ts` reconciles synchronously from the latest completed scan, refreshes
   `ducksCountStore`, and does not mutate ducks on network clients. Manual Adjust and
   assign and automatic full reconciliation call it; incremental land purchases also

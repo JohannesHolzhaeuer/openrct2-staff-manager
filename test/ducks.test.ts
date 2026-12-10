@@ -16,6 +16,7 @@ import {
 	maximumDuckCountStore,
 	ownedWaterAreaSizesStore,
 	ownedWaterTilesCountStore,
+	tilesCalculatedStore,
 	waterTilesPerDuckStore,
 } from "../src/store";
 import { fakeDuck, fakeDuckWithoutId, fakeMap } from "./fake-map";
@@ -41,6 +42,7 @@ beforeEach(() => {
 	setGameContext(ctx);
 	setGameObjects(fakeObjects([]));
 	resetOwnedWaterTilesForTests();
+	tilesCalculatedStore.set(false);
 	ducksEnabledStore.set(true);
 	ducksCountStore.set(0);
 	waterTilesPerDuckStore.set(1);
@@ -140,6 +142,22 @@ describe("owned water scanning", () => {
 });
 
 describe("duck population reconciliation", () => {
+	it("does not reconcile before the first completed water scan", () => {
+		const map = fakeMap(
+			{ x: 1, y: 1 },
+			{ "0,0": { surface: ownedWater() } },
+			{ ducks: [fakeDuck(10, 16, 16, 496)] },
+		);
+		setGameMap(map);
+
+		reconcileDucks();
+		const ducks = map.getAllEntities("duck");
+		expect(ducks).toHaveLength(1);
+		expect(ducks[0].id).toBe(10);
+		expect(ducks[0].z).toBe(496);
+		expect(ducksCountStore.get()).toBe(1);
+	});
+
 	it("rounds partial density groups up and creates ducks at distributed water-tile centres", () => {
 		waterTilesPerDuckStore.set(2);
 		const map = fakeMap(

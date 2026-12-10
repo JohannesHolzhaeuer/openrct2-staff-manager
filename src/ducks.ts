@@ -3,6 +3,7 @@ import {
 	ducksCountStore,
 	ducksEnabledStore,
 	maximumDuckCountStore,
+	tilesCalculatedStore,
 	waterTilesPerDuckStore,
 } from "./store";
 import { lastWaterAreas, refreshOwnedWaterAreas, tileKey } from "./scan";
@@ -60,7 +61,7 @@ const createDuck = function createDuck(tile: CoordsXYZ): void {
 // deleting and recreating them; surplus or out-of-lake ducks are removed lowest-ID first.
 export const reconcileDucks = function reconcileDucks(): void {
 	refreshDuckCount();
-	if (isNetworkClient()) {
+	if (isNetworkClient() || !tilesCalculatedStore.get()) {
 		return;
 	}
 	try {
