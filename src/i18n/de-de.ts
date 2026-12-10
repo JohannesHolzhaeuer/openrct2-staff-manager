@@ -79,7 +79,7 @@ export const deDE: Translations = {
 	"tooltip.entertainersQueueCheckbox":
 		"Ob Maskottchen zusätzlich zu einfachen Wegfliesen auch Warteschlangenfliesen patrouillieren.",
 	"tooltip.ducksSpinner":
-		"Wasserfliesen im Parkeigentum pro Ente. Benötigt wird pro Gewässer aufgerundet und durch die maximale Entenzahl begrenzt; 0 bedeutet keine Enten. Jedes Gewässer erhält zuerst eine Ente. Alle Enten werden direkt auf dem Wasser platziert und dort fixiert.",
+		"Wasserfliesen im Parkeigentum pro Ente. Benötigt wird pro Gewässer aufgerundet und durch die maximale Entenzahl begrenzt; 0 bedeutet keine Enten. Jedes Gewässer erhält zuerst eine Ente. Alle Enten werden direkt auf dem Wasser platziert, dürfen aber frei schwimmen oder davonfliegen.",
 	"tooltip.maximumDucks":
 		"Maximale Gesamtzahl der Enten in allen Gewässern (Standard 200). Jedes Gewässer erhält zuerst eine Ente; wenn das Limit kleiner als die Gewässerzahl ist, hat das Limit Vorrang. 0 entfernt alle Enten.",
 

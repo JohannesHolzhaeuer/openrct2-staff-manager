@@ -202,14 +202,14 @@ exceptions and disabling auto mid-batch. Reset all cached objects/settings/areas
   lake count, the cap wins and those requirements conflict. The Ducks Enabled
   toggle forces all lake targets to 0.
 - Exact population control is intentional: reconciliation counts all ducks, including
-  player-placed/already-flying ducks, moves retained ducks onto pinned water tiles,
+  player-placed/already-flying ducks, places new and retained ducks directly on water,
   preserves IDs within each lake's quota, and removes surplus/out-of-lake ducks
   lowest-ID first (deterministic, not duck age — IDs are recycled). Keep this visible
   in the UI/docs rather than silently changing it to preserve flying ducks.
 - Generic `map.createEntity("duck", ...)` only creates/moves the entity; it does not
-  invoke `Duck::create()`. Set `animation = "swim"`, `positionFrozen = true`, and
-  `animationFrozen = false` on both new and retained ducks so they stay directly in
-  the water and self-corrected Z survives lake scans without flight.
+  invoke `Duck::create()`. Set `animation = "swim"`, `positionFrozen = false`, and
+  `animationFrozen = false` on both new and retained ducks, starting each placement on
+  water but then allowing natural takeoff, swimming and migration.
 - `src/ducks.ts` reconciles synchronously from the latest completed scan, refreshes
   `ducksCountStore`, and does not mutate ducks on network clients. Manual Adjust and
   assign and automatic full reconciliation call it; incremental land purchases also

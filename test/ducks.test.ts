@@ -168,7 +168,7 @@ describe("duck population reconciliation", () => {
 		]);
 		expect(
 			ducks.every(
-				(duck) => duck.animation === "swim" && duck.positionFrozen && !duck.animationFrozen,
+				(duck) => duck.animation === "swim" && !duck.positionFrozen && !duck.animationFrozen,
 			),
 		).toBe(true);
 		expect(ducksCountStore.get()).toBe(3);
@@ -314,7 +314,7 @@ describe("duck population reconciliation", () => {
 			{ x: 176, y: 16 },
 		]);
 		expect(
-			ducks.every((duck) => duck.positionFrozen && duck.animation === "swim" && duck.z === 16),
+			ducks.every((duck) => !duck.positionFrozen && duck.animation === "swim" && duck.z === 16),
 		).toBe(true);
 		expect(ducksCountStore.get()).toBe(2);
 	});
@@ -334,7 +334,7 @@ describe("duck population reconciliation", () => {
 		reconcileDucks();
 		const ducks = map.getAllEntities("duck");
 		expect(ducks.map((duck) => duck.id).toSorted((a, b) => (a ?? 0) - (b ?? 0))).toEqual([1, 50]);
-		expect(ducks.every((duck) => duck.positionFrozen && duck.animation === "swim")).toBe(true);
+		expect(ducks.every((duck) => !duck.positionFrozen && duck.animation === "swim")).toBe(true);
 		expect(ducks.map((duck) => duck.z)).toEqual([16, 16]);
 		reconcileDucks();
 		expect(map.getAllEntities("duck")).toHaveLength(2);

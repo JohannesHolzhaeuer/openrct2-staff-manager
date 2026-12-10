@@ -72,10 +72,12 @@ Entertainers have their own controls instead of the generic density spinner:
 - **Maximum population.** The **Maximum ducks** spinner defaults to **200** (range
   0–6400) and caps the whole park. Every lake still gets its minimum where the cap
   permits; when there are more lakes than available slots, the cap takes precedence.
-- **Directly in water, never flying off.** New and existing managed ducks are placed at
-  owned-water tile centres, assigned `swim`, and position-frozen. Reconciliation also
-  moves already-flying ducks directly onto their lakes and preserves their IDs where
-  each lake's quota allows, only removing misplaced or surplus ducks lowest-ID first.
+- **Placed directly on water.** New and existing managed ducks are placed at
+  owned-water tile centres and assigned `swim`. They are **not** position-frozen,
+  so after placement they can swim elsewhere, take off and migrate naturally.
+  Reconciliation also places already-flying ducks directly onto their lakes and
+  preserves their IDs where each lake's quota allows, only removing misplaced or
+  surplus ducks lowest-ID first.
 - **Land and water changes.** Buying water, changing its ownership or raising/lowering
   water updates the target. Only real park-owned water counts; unowned water and
   construction-rights-only tiles are excluded.

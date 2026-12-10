@@ -32,14 +32,14 @@ const placementTile = function placementTile(
 	return area[tileIndex] as CoordsXYZ;
 };
 
-// Generic plugin creation does not call Duck::create(). Explicitly position and
-// pin every managed duck directly on water so it cannot fly away or drift off.
+// Generic plugin creation does not call Duck::create(). Explicitly position every
+// managed duck directly on water, then let it swim, take off and migrate naturally.
 const placeDuck = function placeDuck(duck: Duck, tile: CoordsXYZ): void {
 	duck.x = tile.x * TILE_SIZE + TILE_CENTRE;
 	duck.y = tile.y * TILE_SIZE + TILE_CENTRE;
 	duck.z = tile.z;
 	duck.animation = "swim";
-	duck.positionFrozen = true;
+	duck.positionFrozen = false;
 	duck.animationFrozen = false;
 };
 

@@ -79,7 +79,7 @@ export const enGB: Translations = {
 	"tooltip.entertainersQueueCheckbox":
 		"Whether entertainers also patrol ride queue tiles, in addition to plain pathway tiles.",
 	"tooltip.ducksSpinner":
-		"Owned water tiles per duck. Needed is rounded up per lake and capped by Maximum ducks; 0 means no ducks. Every lake gets one duck before extras. All existing ducks are placed directly on water and kept frozen there.",
+		"Owned water tiles per duck. Needed is rounded up per lake and capped by Maximum ducks; 0 means no ducks. Every lake gets one duck before extras. All existing ducks are placed directly on water but remain free to swim or take off naturally.",
 	"tooltip.maximumDucks":
 		"Maximum total duck population across all lakes (default 200). Each lake gets one duck before extras; if the cap is below the lake count, the cap wins. 0 removes all ducks.",
 
