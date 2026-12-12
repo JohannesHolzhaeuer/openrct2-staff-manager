@@ -46,6 +46,16 @@ describe("staff settings persistence", () => {
 		expect(guardsTilesPerStaffStore.get()).toBe(16);
 	});
 
+	it("rejects non-number, non-integer and below-minimum stored values", () => {
+		ctx.settings.set("staffManager.settings.v2.guardDensity", "42");
+		ctx.settings.set("staffManager.settings.v2.duckDensity", 42.5);
+		ctx.settings.set("staffManager.settings.v2.maximumDuckCount", -5);
+		hydrateStaffSettings();
+		expect(guardsTilesPerStaffStore.get()).toBe(16);
+		expect(waterTilesPerDuckStore.get()).toBe(10);
+		expect(maximumDuckCountStore.get()).toBe(200);
+	});
+
 	it("hydrates only once", () => {
 		ctx.settings.set("staffManager.settings.v2.guardDensity", 42);
 		hydrateStaffSettings();

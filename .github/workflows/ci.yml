@@ -127,6 +127,28 @@ jobs:
           files: coverage/lcov.info
           fail_ci_if_error: true
 
+  mcdc:
+    name: MC/DC coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check MC/DC coverage
+        # The local mcdc/ tooling re-runs the whole Vitest suite with the
+        # instrumentation plugin enabled and gates on 100% masking MC/DC
+        # (see mcdc/run.ts and the DO-178C notes in AGENTS.md).
+        run: npm run mcdc
+
   build:
     name: Build
     runs-on: ubuntu-latest
@@ -189,6 +211,7 @@ jobs:
       - lint
       - typecheck
       - vitest
+      - mcdc
       - build
       - codeql
     runs-on: ubuntu-latest

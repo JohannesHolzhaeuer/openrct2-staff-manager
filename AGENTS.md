@@ -73,16 +73,23 @@ used by handymen/guards.
 - `.github/workflows/release.yml` — release-please automation on `main`; the publish job runs full
   `npm run verify` on Node 24 before attaching `dist/staff-manager.js` and publishing a draft release.
 - `test/` — Vitest unit and orchestration tests using fake game/map/object/context seams.
+- `mcdc/` — project-local MC/DC (Modified Condition/Decision) coverage tooling: `extract.ts`
+  (oxc-parser decision/condition extraction, shared by instrument and gate), `transform.ts`
+  (instrumentation splicer), `runtime.ts` (tuple recorder), `plugin.ts` (Vitest transform),
+  `vitest-setup.ts` (recorder globals), `analyze.ts` (masking MC/DC matcher + 100% gate) and
+  `run.ts` (clean shards, instrumented Vitest run, gate). `npm run mcdc` re-runs the whole test
+  suite with instrumentation enabled and fails unless every condition has an independence pair.
 
 ## Build & run
 
 ```powershell
 npm install        # first time only
 npm run build      # verify + esbuild bundle + deploy to local OpenRCT2 plugin folder
-npm run verify     # format + lint + coverage-gated tests + tsc typecheck (no bundle/deploy)
+npm run verify     # format + lint + coverage-gated tests + MC/DC gate + tsc typecheck (no bundle/deploy)
 npm run dev        # bundle + deploy only, skipping verify - fast inner dev loop
 npm run watch       # bundle.ts --watch, for iterative development (does not auto-deploy)
 npm test           # run the unit tests alone (vitest run)
+npm run mcdc       # instrument the suite and gate on 100% MC/DC coverage (mcdc/)
 npm run typecheck  # run the TypeScript compiler alone (src + tsconfig.node.json)
 npm run lint       # run the linter alone (oxlint .)
 ```
@@ -182,6 +189,43 @@ every build and in CI (`npm run coverage`, which also enforces thresholds). Mock
 exercise `ui.ts`, but `main.test.ts` verifies registration without a real game. Test failure and
 cancellation paths as well as pure helpers: delayed hires, action errors, overlapping scans, queue
 exceptions and disabling auto mid-batch. Reset all cached objects/settings/areas between tests.
+
+### MC/DC coverage (DO-178C objective A-5)
+
+In addition to 100% branch coverage, `npm run verify` gates on 100% **modified condition/decision
+coverage (MC/DC)** — the Level A structural-coverage objective from DO-178C. The tooling is
+project-local under `mcdc/`; it instruments only `src/**` (skipping `src/i18n/` and `.d.ts`).
+
+- `mcdc/extract.ts` parses each source file with `oxc-parser` and extracts every decision
+  (`&&`/`||` chains, `if`/loop tests, ternaries, switch discriminants) and its leaf conditions.
+  The same extractor runs at instrument time and at analyze time, so decision ids
+  (`<file>#<indexPerFile>`) stay stable. Decisions containing `await`/`yield` are skipped (they
+  span suspension points, so a single call cannot observe both tuple evaluations).
+- `mcdc/plugin.ts` is a Vitest-only transform that wraps each decision in
+  `__mcdcBegin/__mcdcDecision` calls and probes each leaf with `__mcdcCondition` (which records
+  the leaf's truthiness and returns the original value). The recorder is injected as globals by
+  `mcdc/vitest-setup.ts` and appends observed tuples to per-worker NDJSON shards in `mcdc-out/`.
+- `mcdc/analyze.ts` matches the observed tuples against the **masking** MC/DC criterion
+  (DO-178C-accepted): condition _i_ of an _n_-condition decision is satisfied iff two observed
+  tuples differ at _i_, differ in outcome, and every other condition agrees or is masked in at
+  least one tuple. A leaf that was short-circuited (`·`) never satisfies its condition — both
+  tuples of the pair must actually evaluate it. One-condition decisions need both outcomes.
+- `mcdc/run.ts` cleans the shards, runs Vitest with `MCDC=1`, then gates: any unsatisfied
+  condition fails the build.
+
+Conventions to keep it green:
+
+- Cover every new condition with a **behavioural** gap test that drives the required tuple pair
+  through the existing seams (`FakeContext`, `fakeMap`, stores, exported functions) and asserts on
+  observable results, never on recorded tuples.
+- A condition that is **mathematically unreachable** (e.g. `a && b` where `b` can never be false
+  once `a` is true) is excluded with a `/* v8 ignore next */` marker — the `v8 ignore` text must
+  sit on the line directly before the decision (or anywhere inside the decision's span) — plus a
+  comment explaining why the tuple pair cannot exist. Never use v8-ignores to paper over a test
+  gap: first prove the unreachability.
+- When editing `src/`, expect `npm run verify` to fail if the change alters a decision without
+  covering its tuples; re-run `node mcdc/run.ts` for the failing-decision report (set
+  `MCDC_CONTEXT=1` to print the surrounding source for each failure).
 
 ## Automatic ducks
 

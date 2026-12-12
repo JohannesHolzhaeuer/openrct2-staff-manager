@@ -44,13 +44,26 @@
     "es2023": true,
     "node": true
   },
-  "ignorePatterns": ["dist/**", "node_modules/**", "coverage/**"],
+  "ignorePatterns": ["dist/**", "node_modules/**", "coverage/**", "mcdc-out/**"],
   "overrides": [
     {
       "files": ["deploy.ts"],
       "rules": {
         "eslint/no-console": "off",
         "unicorn/no-process-exit": "off"
+      }
+    },
+    {
+      "files": ["mcdc/**"],
+      "rules": {
+        "eslint/no-console": "off",
+        "eslint/no-underscore-dangle": "off"
+      }
+    },
+    {
+      "files": ["mcdc/plugin.ts"],
+      "rules": {
+        "unicorn/no-null": "off"
       }
     },
     {

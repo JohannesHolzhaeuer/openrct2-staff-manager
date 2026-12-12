@@ -8,6 +8,7 @@ import {
 	isGardenTile,
 	isPlainPathTile,
 	isQueueTile,
+	lastAllPathTiles,
 	pathComponentWorkCounts,
 	scanFootpathNetwork,
 	surfaceBaseZAt,
@@ -292,6 +293,27 @@ describe("scanFootpathNetwork (end-to-end)", () => {
 		ctx.runAllTimers();
 		expect(pathTilesCountStore.get()).toBe(2);
 	});
+
+	it("seeds an entrance at the map corner and ignores stray non-zero-sequence entrance elements", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					// Park entrance on the south-east corner tile: the walk is seeded
+					// with its four neighbours, two of which lie outside the map.
+					"15,15": { surface: { baseHeight: 0 }, customElements: [entranceElement()] },
+					// A stray entrance element with a non-zero sequence (like a real
+					// park-entrance side leg) is not reported as an entrance.
+					"3,3": { surface: { baseHeight: 0 }, customElements: [exitElement()] },
+				},
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+
+		expect(tilesCalculatedStore.get()).toBe(true);
+		expect(pathTilesCountStore.get()).toBe(0);
+	});
 });
 
 describe("pathComponentWorkCounts", () => {
@@ -350,6 +372,35 @@ describe("isGardenTile / waterable scenery", () => {
 		);
 		setGameObjects(fakeObjects(["grass"])); // flags 0 -> not waterable
 		expect(isGardenTile(2, 2)).toBe(false);
+	});
+
+	it("counts waterable scenery on non-grass land during the full scan too", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 8, y: 8 },
+				{
+					"2,2": {
+						// Non-grass surface (style 99) so only the waterable scenery
+						// makes this a garden tile.
+						surface: { baseHeight: 0, surfaceStyle: 99, ownership: 1, hasOwnership: true },
+						smallScenery: [{ object: 1 }],
+					},
+				},
+			),
+		);
+		setGameObjects(
+			fakeObjects(["grass"], {
+				smallSceneryFlags: { 1: 1 << 5 },
+			}),
+		);
+
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+
+		expect(gardenTilesCountStore.get()).toBe(1);
+		expect(gardenAreaSizesStore.get()).toEqual([1]);
+		// The per-tile helper agrees with the sweep.
+		expect(isGardenTile(2, 2)).toBe(true);
 	});
 });
 
@@ -484,6 +535,74 @@ describe("scanFootpathNetwork walk behaviours", () => {
 		// (2,1) owned, (3,1) owned ramp, (4,1) elevated bridge -> all three count.
 		expect(pathTilesCountStore.get()).toBe(3);
 	});
+
+	it("does not count a reached path tile that has no surface element", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					// Owned fallback seed...
+					"0,0": {
+						surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16 }],
+					},
+					// ...and a neighbouring path tile with no surface element at all,
+					// which is neither owned nor elevated and therefore not counted.
+					"0,1": { footpaths: [{ baseZ: 16 }] },
+				},
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		expect(pathTilesCountStore.get()).toBe(1);
+	});
+
+	it("records one neighbour link when the navigator reports duplicate or unmatched connections", () => {
+		setGameMap({
+			...fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"0,0": {
+						surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16 }],
+					},
+					"1,0": {
+						surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16 }],
+					},
+				},
+			),
+			getPathNavigator: function getPathNavigator(position: CoordsXYZ): PathNavigator | null {
+				if (0 === position.x && 0 === position.y) {
+					return {
+						getConnectedPaths(): PathConnection[] {
+							return [
+								// A connection to a level the neighbour tile has no path on...
+								{ position: { x: 32, y: 0, z: 8 } },
+								// ...and the same real connection reported twice.
+								{ position: { x: 32, y: 0, z: 16 } },
+								{ position: { x: 32, y: 0, z: 16 } },
+							] as unknown as PathConnection[];
+						},
+					} as unknown as PathNavigator;
+				}
+				return {
+					getConnectedPaths(): PathConnection[] {
+						return [];
+					},
+				} as unknown as PathNavigator;
+			},
+		});
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+
+		expect(pathTilesCountStore.get()).toBe(2);
+		expect(
+			lastAllPathTiles.find(function isSeedTile(tile) {
+				return 0 === tile.x && 0 === tile.y;
+			})?.neighbourKeys,
+		).toEqual(["1,0,16"]);
+	});
 });
 
 describe("gardening grouping", () => {
@@ -510,5 +629,23 @@ describe("gardening grouping", () => {
 		ctx.runAllTimers();
 		// Left patch = (2,2),(3,2); right patch = (4,2),(5,2): two components.
 		expect(gardenAreaSizesStore.get().toSorted()).toEqual([2, 2]);
+	});
+
+	it("keeps grass tiles separated by an unclimbable terrain step in separate components", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"2,2": ownedGrassTile(2, 2),
+					// baseHeight 8 vs 0 is a cliff no staff member can climb.
+					"3,2": { surface: { baseHeight: 8, surfaceStyle: 0, hasOwnership: true } },
+				},
+			),
+		);
+		setGameObjects(fakeObjects(["grass", "grass_clumps", "dirt"]));
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		// Each grass tile forms its own one-tile area.
+		expect(gardenAreaSizesStore.get().toSorted()).toEqual([1, 1]);
 	});
 });

@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { defineConfig } from "vitest/config";
+import { mcdcCoveragePlugin } from "./mcdc/plugin.ts";
 
 process.env.NO_COLOR = "1";
 process.env.CI = "1";
@@ -12,12 +13,17 @@ const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"),
 	version: string;
 };
 
+// MCDC=1 (see mcdc/run.ts) instruments src/ decisions with MC/DC probes.
+const mcdcEnabled = process.env.MCDC === "1";
+
 export default defineConfig({
 	define: {
 		STAFF_MANAGER_VERSION: JSON.stringify(pkg.version),
 	},
+	plugins: mcdcEnabled ? [mcdcCoveragePlugin(process.cwd())] : undefined,
 	test: {
 		reporters: "dot",
+		setupFiles: mcdcEnabled ? ["./mcdc/vitest-setup.ts"] : undefined,
 		coverage: {
 			provider: "v8",
 			// "text" for the terminal summary and "lcov" so Codecov can digest

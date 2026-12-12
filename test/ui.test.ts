@@ -1,3 +1,10 @@
+import {
+	DEFAULT_ENTERTAINERS_PER_AREA,
+	DEFAULT_ENTERTAINERS_TILES_PER_STAFF,
+	DEFAULT_GUARDS_TILES_PER_STAFF,
+	DEFAULT_HANDYMEN_MOWER_TILES_PER_STAFF,
+	DEFAULT_HANDYMEN_TILES_PER_STAFF,
+} from "../src/config";
 import { FakeContext, fakeObjects } from "./fake-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -224,6 +231,26 @@ const clickButton = function clickButton(text: string): void {
 	}
 };
 
+// A manual adjustment started with deferred action callbacks stays in flight
+// (adjustRunInProgressStore remains true) until every callback completes and
+// the follow-up assignment chain has finished. Timers and callbacks
+// interleave, so both queues must be drained alternately.
+const drainDeferredWork = function drainDeferredWork(): void {
+	let passes = 0;
+	while ((ctx.pendingTimers > 0 || ctx.pendingActionCallbacks > 0) && passes < 100) {
+		ctx.runAllTimers();
+		ctx.runAllActionCallbacks();
+		passes++;
+	}
+	if (passes >= 100) {
+		throw new Error("deferred adjustment work did not drain");
+	}
+};
+
+const inFlightAdjustmentObjects = function inFlightAdjustmentObjects(): void {
+	setGameObjects(fakeObjects(["rct2.peep_animations.handyman", "rct2.peep_animations.panda"]));
+};
+
 beforeEach(() => {
 	resetStaffSettingsForTests();
 	hasRanAdjustAndAssignStore.set(false);
@@ -233,6 +260,18 @@ beforeEach(() => {
 	ducksCountStore.set(0);
 	waterTilesPerDuckStore.set(1);
 	maximumDuckCountStore.set(200);
+	// Restore everything the widget-interaction tests flip, so later tests do
+	// not inherit disabled groups or altered densities.
+	handymenEnabledStore.set(true);
+	guardsEnabledStore.set(true);
+	entertainersEnabledStore.set(true);
+	mechanicsEnabledStore.set(true);
+	entertainersIncludeQueueStore.set(true);
+	handymenTilesPerStaffStore.set(DEFAULT_HANDYMEN_TILES_PER_STAFF);
+	handymenMowerTilesPerStaffStore.set(DEFAULT_HANDYMEN_MOWER_TILES_PER_STAFF);
+	guardsTilesPerStaffStore.set(DEFAULT_GUARDS_TILES_PER_STAFF);
+	entertainersTilesPerStaffStore.set(DEFAULT_ENTERTAINERS_TILES_PER_STAFF);
+	entertainersPerAreaStore.set(DEFAULT_ENTERTAINERS_PER_AREA);
 	openedWindows.length = 0;
 	testGlobal.ui = { width: 800, height: 600 };
 	ctx = new FakeContext();
@@ -479,6 +518,110 @@ describe("openWindow", () => {
 		clickButton("Fire 1 and adjust");
 		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
 		clickButton("Cancel");
+	});
+
+	it("re-checks the adjust-in-progress guard after a destructive confirmation", async () => {
+		ctx.deferActions = true;
+		inFlightAdjustmentObjects();
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"5,5": { surface: { baseHeight: 0, hasOwnership: true }, footpaths: [{ baseZ: 0 }] },
+					"6,5": { surface: { baseHeight: 0, hasOwnership: true }, footpaths: [{ baseZ: 0 }] },
+				},
+				{
+					staff: [
+						fakeStaffWithPatrol(1, "handyman", 0, [{ x: 5, y: 5 }]),
+						fakeStaffWithPatrol(2, "handyman", 0, [{ x: 6, y: 5 }]),
+					],
+				},
+			),
+		);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		clickButton("Adjust and assign");
+		expect(openedWindows).toHaveLength(2);
+		clickButton("Fire 1 and adjust");
+		expect(ctx.actionsOfType("stafffire")).toHaveLength(1);
+
+		// The adjustment is still running (its callbacks are deferred), so the
+		// stale confirmation button must not start a second pass, and a new
+		// request from the main window must be dropped as well.
+		const staffActions = ctx.actions.length;
+		clickButton("Fire 1 and adjust");
+		expect(ctx.actions.length).toBe(staffActions);
+		clickButton("Adjust and assign");
+		expect(ctx.actions.length).toBe(staffActions);
+		expect(openedWindows).toHaveLength(2);
+		drainDeferredWork();
+	});
+
+	it("ignores adjustment requests while an adjustment is already running", async () => {
+		ctx.deferActions = true;
+		inFlightAdjustmentObjects();
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ "5,5": { surface: { baseHeight: 0, hasOwnership: true }, footpaths: [{ baseZ: 0 }] } },
+			),
+		);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		clickButton("Adjust and assign");
+		const actionsAfterFirstRun = ctx.actions.length;
+		const statusAfterFirstRun = statusTextStore.get();
+
+		// While the first pass is still in flight, a second request must be
+		// dropped before the preview is calculated or posted.
+		clickButton("Adjust and assign");
+		expect(ctx.actions.length).toBe(actionsAfterFirstRun);
+		expect(statusTextStore.get()).toBe(statusAfterFirstRun);
+		expect(openedWindows).toHaveLength(1);
+		drainDeferredWork();
+	});
+
+	it("disables the adjust button while an adjustment or scan runs", async () => {
+		ctx.deferActions = true;
+		inFlightAdjustmentObjects();
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{ "5,5": { surface: { baseHeight: 0, hasOwnership: true }, footpaths: [{ baseZ: 0 }] } },
+			),
+		);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		const adjust = findWidget("Adjust and assign");
+		const adjustDisabled = adjust?.disabled as FakeStore<boolean>;
+		expect(adjustDisabled.get()).toBe(false);
+
+		scanInProgressStore.set(true);
+		expect(adjustDisabled.get()).toBe(true);
+		scanInProgressStore.set(false);
+
+		clickButton("Adjust and assign");
+		expect(adjustDisabled.get()).toBe(true);
+		scanInProgressStore.set(true);
+		expect(adjustDisabled.get()).toBe(true);
+		scanInProgressStore.set(false);
+		drainDeferredWork();
+		expect(adjustDisabled.get()).toBe(false);
+	});
+
+	it("keeps the auto toggle available after the first manual run completes", async () => {
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		const toggle = findWidget("Automatic assignment is OFF");
+		const toggleDisabled = toggle?.disabled as FakeStore<boolean>;
+		expect(toggleDisabled.get()).toBe(true);
+
+		hasRanAdjustAndAssignStore.set(true);
+		expect(toggleDisabled.get()).toBe(false);
+		autoEnabledStore.set(true);
+		expect(toggleDisabled.get()).toBe(false);
+		autoEnabledStore.set(false);
+		expect(toggleDisabled.get()).toBe(false);
 	});
 
 	it("maps staffing differences to stat colours", async () => {
