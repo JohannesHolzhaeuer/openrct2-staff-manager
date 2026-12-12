@@ -134,6 +134,52 @@ describe("pathLevelsConnect", () => {
 		);
 		expect(pathLevelsConnect(node(0, 0, 100), node(-1, 0, 100))).toBe(false);
 	});
+
+	it("treats neighbours beyond the top/east/bottom map edges as out of bounds", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 8, y: 8 },
+				{
+					"0,0": { footpaths: [{ baseZ: 100 }] },
+					"7,0": { footpaths: [{ baseZ: 100 }] },
+					"0,7": { footpaths: [{ baseZ: 100 }] },
+				},
+			),
+		);
+		// A neighbour one tile above the top edge (negative y)...
+		expect(pathLevelsConnect(node(0, 0, 100), node(0, -1, 100))).toBe(false);
+		// ...one tile past the east edge...
+		expect(pathLevelsConnect(node(7, 0, 100), node(8, 0, 100))).toBe(false);
+		// ...and one tile past the bottom edge are all unwalkable.
+		expect(pathLevelsConnect(node(0, 7, 100), node(0, 8, 100))).toBe(false);
+	});
+
+	it("skips ghost paths when matching levels and survives a navigator with off-map connections", () => {
+		setGameMap({
+			...fakeMap(
+				{ x: 8, y: 8 },
+				{
+					// Ghost (hover-preview) footpaths sit in front of the real ones,
+					// so the level match has to step over them.
+					"1,1": { footpaths: [{ baseZ: 100, isGhost: true }, { baseZ: 100 }] },
+					"2,1": { footpaths: [{ baseZ: 100, isGhost: true }, { baseZ: 100 }] },
+				},
+			),
+			getPathNavigator: function getPathNavigator(): PathNavigator | null {
+				return {
+					getConnectedPaths(): PathConnection[] {
+						return [
+							// A connection whose tile x matches but whose y does not...
+							{ position: { x: 64, y: 192, z: 100 } },
+							// ...followed by the real connection to the neighbour tile.
+							{ position: { x: 64, y: 32, z: 100 } },
+						] as unknown as PathConnection[];
+					},
+				} as unknown as PathNavigator;
+			},
+		});
+		expect(pathLevelsConnect(node(1, 1, 100), node(2, 1, 100))).toBe(true);
+	});
 });
 
 describe("surfaceTilesConnect", () => {
@@ -256,6 +302,22 @@ describe("surfaceFenceBlocksWalking", () => {
 		);
 		expect(surfaceFenceBlocksWalking({ x: 1, y: 1 }, { x: 2, y: 2 })).toBe(false);
 	});
+
+	it("reports no blocking when a tile has no surface element at all", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 8, y: 8 },
+				{
+					"1,1": { footpaths: [{ baseZ: 16 }] },
+					"1,0": { surface: { baseHeight: 20 } },
+				},
+			),
+		);
+		// Neither side of the shared edge can be blocked by a fence on a tile
+		// that has no surface element to carry the fence bit.
+		expect(surfaceFenceBlocksWalking({ x: 1, y: 1 }, { x: 1, y: 0 })).toBe(false);
+		expect(surfaceFenceBlocksWalking({ x: 1, y: 0 }, { x: 1, y: 1 })).toBe(false);
+	});
 });
 
 describe("isValidStationExit", () => {
@@ -267,6 +329,13 @@ describe("isValidStationExit", () => {
 	it("rejects an unused station slot pointing outside the map", () => {
 		setGameMap(fakeMap({ x: 8, y: 8 }));
 		expect(isValidStationExit({ x: 32_000, y: 32_000, z: 0, direction: 0 })).toBe(false);
+	});
+
+	it("rejects an exit above the top edge and one past the bottom edge", () => {
+		setGameMap(fakeMap({ x: 8, y: 8 }));
+		expect(isValidStationExit({ x: 0, y: -32, z: 0, direction: 0 })).toBe(false);
+		expect(isValidStationExit({ x: 0, y: 8 * 32, z: 0, direction: 0 })).toBe(false);
+		expect(isValidStationExit({ x: 0, y: 0, z: 0, direction: 0 })).toBe(true);
 	});
 });
 

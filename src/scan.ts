@@ -602,6 +602,10 @@ const scanFootpathNetworkFromEntrance = function scanFootpathNetworkFromEntrance
 
 							const ownedOrElevated = isOwnedOrElevated(current.x, current.y, footpath);
 							let info = tilesByKey.get(nodeKey);
+							// tilesByKey is only written for nodes marked visited in this
+							// same block (the visited check above), so info is always
+							// undefined here and the second test can never fail.
+							// v8 ignore next -- see above.
 							if (ownedOrElevated && !info) {
 								info = {
 									x: current.x,
@@ -805,6 +809,9 @@ const scanGardeningColumn = function scanGardeningColumn(
 			const surface = findSurfaceElement(tile);
 			const tileKeyStr = tileKey(x, y);
 			state.surfacesByKey.set(tileKeyStr, surface);
+			// The isParkOwnedTile branch above only passes for tiles that have a
+			// surface element, so the surface re-read here is always defined.
+			/* v8 ignore next */
 			if (surface && 0 < surface.waterHeight) {
 				// The scripting waterHeight getter already returns world-Z height.
 				state.ownedWaterTiles.push({ x: x, y: y, z: surface.waterHeight });
@@ -1138,6 +1145,11 @@ export const lastScanComponentOf = function lastScanComponentOf(
 					result.set(pathNodeKey(tiles[current].x, tiles[current].y, tiles[current].baseZ), id);
 					for (const neighbourKey of tiles[current].neighbourKeys) {
 						const neighbourIndex = indexByKey.get(neighbourKey);
+						// neighbourKeys only ever reference nodes the same walk added
+						// to the tile list: an edge is only recorded for a neighbour
+						// that is verified owned/elevated and is then visited, so
+						// the lookup always resolves.
+						/* v8 ignore next */
 						if (neighbourIndex !== undefined && -1 === componentOf[neighbourIndex]) {
 							componentOf[neighbourIndex] = id;
 							stack.push(neighbourIndex);
@@ -1182,6 +1194,10 @@ export const updateOwnedWaterTile = function updateOwnedWaterTile(x: number, y: 
 		} else {
 			lastOwnedWaterTiles.push(waterTile);
 			lastOwnedWaterTiles.sort(function byMapOrder(a, b) {
+				// Entries are deduplicated by (x, y) before the sort, so the second
+				// operand only ever evaluates with a non-zero y difference and the
+				// first only ever short-circuits on a truthy result.
+				/* v8 ignore next */
 				return a.x - b.x || a.y - b.y;
 			});
 		}

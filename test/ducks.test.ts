@@ -268,6 +268,40 @@ describe("duck population reconciliation", () => {
 		expect(ducksCountStore.get()).toBe(2);
 	});
 
+	it("reconciles normally when the game runs on a network server", () => {
+		const map = fakeMap(
+			{ x: 2, y: 1 },
+			{ "0,0": { surface: ownedWater() } },
+			{ ducks: [fakeDuck(1, 16, 16, 16)] },
+		);
+		scanMap(map);
+		testGlobal.network = { mode: "server" };
+
+		// A server is not a client: the duck on the lake is retained as usual.
+		reconcileDucks();
+		expect(map.getAllEntities("duck")).toHaveLength(1);
+		expect(map.getAllEntities("duck")[0].id).toBe(1);
+		expect(ducksCountStore.get()).toBe(1);
+	});
+
+	it("removes ducks that are outside every owned water area", () => {
+		const map = fakeMap(
+			{ x: 4, y: 4 },
+			{ "0,0": { surface: ownedWater() } },
+			{ ducks: [fakeDuck(5, 100, 100, 16)] },
+		);
+		scanMap(map);
+
+		// The duck sits on tile (3,3), far from the lake; it is removed and the
+		// lake's quota is filled with a fresh duck on the water instead.
+		reconcileDucks();
+		const ducks = map.getAllEntities("duck");
+		expect(ducks).toHaveLength(1);
+		expect(ducks[0].id).not.toBe(5);
+		expect(ducks[0].x).toBe(16);
+		expect(ducks[0].y).toBe(16);
+	});
+
 	it("reports entity-pool exhaustion without initialising an undefined duck", () => {
 		const map = fakeMap(
 			{ x: 1, y: 1 },

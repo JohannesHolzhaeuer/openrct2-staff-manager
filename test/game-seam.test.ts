@@ -205,6 +205,22 @@ describe("real GameContext delegate", () => {
 		expect((result as GameActionResult).error).toBe(1);
 	});
 
+	it("forwards actions on network servers", () => {
+		testGlobal.network = { mode: "server" };
+		const context = stubContext();
+		const actions: string[] = [];
+		context.executeAction = (action: string, _args: object, cb) => {
+			actions.push(action);
+			cb({});
+		};
+		let result: unknown = undefined;
+		gameContext().executeAction("stafffire", { id: 3 }, (r) => {
+			result = r;
+		});
+		expect(actions).toEqual(["stafffire"]);
+		expect(result).toEqual({});
+	});
+
 	it("forwards subscribe to the context global and returns its disposable", () => {
 		const context = stubContext();
 		const disposable = { dispose: vi.fn() };

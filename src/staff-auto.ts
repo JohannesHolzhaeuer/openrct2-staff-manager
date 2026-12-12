@@ -348,6 +348,10 @@ const autoAddNodeToZone = function autoAddNodeToZone(
 	const index = autoDecisionIndex(group);
 	const changedIndices: number[] = [];
 	for (let i = 0; i < areas.length; i++) {
+		// addNodeToArea always returns true (decideAreaAction only calls this
+		// with an unowned level), so the false branch of this condition is
+		// deliberately unreachable.
+		/* v8 ignore next */
 		if (areas[i].zoneId === zoneId && addNodeToArea(areas[i], node)) {
 			indexAreaNodeForDecision(index, i, node);
 			changedIndices.push(i);

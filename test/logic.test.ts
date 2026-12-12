@@ -68,6 +68,12 @@ describe("computeDuckTargetsForAreas", () => {
 		expect(computeDuckTargetsForAreas([], 0, 200)).toEqual([]);
 		expect(computeDuckTargetsForAreas([25], 10, -1)).toEqual([0]);
 	});
+
+	it("ends a distribution pass between lakes while capacity is unspent", () => {
+		// Two equal lakes: the first fill pass allocates one extra per lake and
+		// must finish scanning the list with one duck still unassigned.
+		expect(computeDuckTargetsForAreas([10, 10], 3, 5)).toEqual([3, 2]);
+	});
 });
 
 describe("tileKey", () => {

@@ -118,6 +118,10 @@ const collectFireOldestStaffTasks = function collectFireOldestStaffTasks(
 	const sorted = [...members].toSorted(function byEntityIdAscending(a, b) {
 		return (a.id ?? 0) - (b.id ?? 0);
 	});
+	// -difference = current.length - needed and a needed count is never
+	// negative, so countToFire can never exceed sorted.length: the second test
+	// only ever fails together with the first.
+	/* v8 ignore next */
 	for (let i = 0; i < countToFire && i < sorted.length; i++) {
 		const id = sorted[i].id;
 		if (null !== id) {
@@ -649,6 +653,9 @@ export const chunkTilesForStaffCount = function chunkTilesForStaffCount(
 
 	while (0 < remaining.size) {
 		let startKey: string | undefined = undefined;
+		// remaining only ever holds keys from order, so while it is nonempty the
+		// scan below always finds an unconsumed entry before running off the end.
+		/* v8 ignore next */
 		for (; scanIndex < order.length; scanIndex++) {
 			if (remaining.has(order[scanIndex])) {
 				startKey = order[scanIndex];
@@ -662,6 +669,9 @@ export const chunkTilesForStaffCount = function chunkTilesForStaffCount(
 		remaining.delete(initialKey);
 		let queueIndex = 0;
 
+		// The in-body break stops the loop as soon as the region reaches
+		// targetSize, so this second test is only ever observed true.
+		/* v8 ignore next */
 		while (queueIndex < queue.length && region.length < targetSize) {
 			const key = queue[queueIndex];
 			queueIndex++;
@@ -779,6 +789,9 @@ const mergeSurplusChunks = function mergeSurplusChunks(
 		for (let a = 0; a < chunks.length; a++) {
 			if (!merged[a]) {
 				for (const b of linksOut[a]) {
+					// Absorbed chunks have every edge touching them rewired away from
+					// them, so an out-link is never seen pointing at a merged chunk.
+					/* v8 ignore next */
 					if (!merged[b] && b > a) {
 						const size = chunks[a].length + chunks[b].length;
 						if (size < bestSize) {
@@ -1445,6 +1458,10 @@ const assignGardeningAreas = function assignGardeningAreas(
 			.toSorted(function byRemainderDescending(a, b) {
 				return allocations[b] - counts[b] - (allocations[a] - counts[a]);
 			});
+		// Each allocation floors away less than one gardener, so the leftover is
+		// always smaller than the component list: the loop never runs out of
+		// components while gardeners remain to place.
+		/* v8 ignore next */
 		for (let i = 0; i < order.length && 0 < remainder; i++) {
 			counts[order[i]]++;
 			remainder--;
@@ -1739,6 +1756,10 @@ const assignMechanics = function assignMechanics(onComplete: () => void): void {
 							let teleportTileY: number | undefined = undefined;
 							let teleportZ: number | undefined = undefined;
 							if (
+								// frontTileX/Y derive from the same frontTile whose existence
+								// was already checked above, so these two conditions can only
+								// ever be false together.
+								// v8 ignore next -- see above.
 								undefined !== frontTileX &&
 								undefined !== frontTileY &&
 								isPeepPlaceableTile(frontTileX, frontTileY)
@@ -1754,6 +1775,10 @@ const assignMechanics = function assignMechanics(onComplete: () => void): void {
 									teleportZ = nearestPathTile.baseZ;
 								}
 							}
+							// teleportTileX/Y are assigned together - either both from the
+							// front tile or both from the nearest path tile - so the y test
+							// can only ever fail together with the x test.
+							/* v8 ignore next */
 							if (undefined !== teleportTileX && undefined !== teleportTileY) {
 								teleportTarget = {
 									x: teleportTileX * 32 + 16,

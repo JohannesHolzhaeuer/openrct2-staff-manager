@@ -9,11 +9,15 @@ import {
 	assignStaff,
 	canTeleportMechanic,
 	countStaffedRideExitFronts,
+	findNearestPathInOrderedTiles,
 	getStaffAreas,
 	isExitAlreadyAssigned,
+	isPeepPlaceableTile,
+	matchStaffToAreas,
 	refreshHiredAndAssignedStaffCounts,
 	worldToTileX,
 } from "../src/staff";
+import { type PathTileInfo, scanFootpathNetwork } from "../src/scan";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	cleanupAreaSizesStore,
@@ -21,6 +25,8 @@ import {
 	entertainersEnabledStore,
 	entertainersHiredStore,
 	entertainersNeededStore,
+	entertainersPerAreaStore,
+	entertainersTilesPerStaffStore,
 	gardenAreaSizesStore,
 	guardsAssignedStore,
 	guardsEnabledStore,
@@ -54,7 +60,6 @@ import {
 	setGameMap,
 	setGameObjects,
 } from "../src/game";
-import { scanFootpathNetwork } from "../src/scan";
 
 let ctx: FakeContext = new FakeContext();
 
@@ -121,6 +126,26 @@ describe("adjustStaffCounts", () => {
 		expect(progressStore.get()).toBe(0.4);
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
 		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
+	});
+
+	it("treats a zero-error action result as success", () => {
+		setGameMap(fakeMap({ x: 8, y: 8 }, {}, { staff: [] }));
+		handymenCleanupNeededStore.set(1);
+		handymenGardeningNeededStore.set(0);
+		ctx.actionResult = { error: 0 };
+
+		let completed = false;
+		adjustStaffCounts(function onComplete() {
+			completed = true;
+		});
+
+		expect(completed).toBe(true);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
+		// With no recorded errors a following Assign finishes with the plain
+		// done status rather than an error summary.
+		assignStaff();
+		expect(statusTextStore.get().toLowerCase()).not.toContain("error");
+		expect(statusTextStore.get().toLowerCase()).toContain("done");
 	});
 
 	it("reclassifies existing handymen instead of firing and rehiring for a changed split", () => {
@@ -369,6 +394,20 @@ describe("isExitAlreadyAssigned", () => {
 		expect(isExitAlreadyAssigned(2, 2)).toBe(true);
 		expect(isExitAlreadyAssigned(9, 9)).toBe(false);
 	});
+
+	it("does not match patrol tiles that only share the exit's x coordinate", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 8, y: 8 },
+				{},
+				{
+					staff: [fakeStaffWithPatrol(1, "mechanic", 0, [{ x: 2 * 32, y: 2 * 32 }])],
+				},
+			),
+		);
+		expect(isExitAlreadyAssigned(2, 7)).toBe(false);
+		expect(isExitAlreadyAssigned(2, 2)).toBe(true);
+	});
 });
 
 describe("assignStaff (manual)", () => {
@@ -536,6 +575,43 @@ describe("assignStaff (manual mechanics)", () => {
 		// pickup+place should be issued onto the exit's front tile.
 		const mechanics = ctx.actionsOfType("peeppickup");
 		expect(mechanics.length).toBeGreaterThan(0);
+	});
+
+	it("stops assigning stations once every mechanic is used", () => {
+		handymenEnabledStore.set(false);
+		guardsEnabledStore.set(false);
+		entertainersEnabledStore.set(false);
+		mechanicsEnabledStore.set(true);
+		rideExitCountStore.set(1);
+		const mechanic = { ...fakeStaff(1, "mechanic"), x: 0, y: 0 };
+
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					// Exit at (2,2) facing +Y -> front tile (2,3). The ride's second
+					// station has no exit at all, so it is never assigned.
+					"2,2": pathTile(),
+					"2,3": pathTile(),
+					"0,0": pathTile(),
+				},
+				{
+					rides: [
+						fakeRide("ride", [
+							{ exit: { x: 64, y: 64, z: 16, direction: 1 } as never },
+							{ exit: undefined },
+						]),
+					],
+					staff: [mechanic],
+				},
+			),
+		);
+
+		assignStaff();
+		ctx.runAllTimers();
+
+		expect(mechanic.patrolArea.tiles).toHaveLength(2);
+		expect(ctx.actionsOfType("peeppickup").length).toBeGreaterThan(0);
 	});
 
 	it("uses a nearby placeable path when the exit front is obstructed", () => {
@@ -829,5 +905,105 @@ describe("adjustAndAssignAutoMechanics", () => {
 		expect(completed).toBe(true);
 		expect(ctx.actionsOfType("staffhire")).toHaveLength(1);
 		expect(ctx.actionsOfType("staffhire")[0].args.staffType).toBe(1); // mechanic
+	});
+});
+
+describe("assignStaff (manual) stacked path levels", () => {
+	it("teleports a handyman standing on the same x/y but at a different level", () => {
+		// A lone elevated path tile; the handyman stands on the same x/y at
+		// ground level, so it is not "standing in" the elevated area (its level
+		// differs by more than 16) and must be teleported onto it.
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"2,2": {
+						surface: { baseHeight: 0, surfaceStyle: 99, ownership: 1, hasOwnership: true },
+						footpaths: [{ baseZ: 32 }],
+					},
+				},
+				{
+					staff: [{ ...fakeStaff(1, "handyman", HANDYMAN_ORDERS_CLEANUP), x: 64, y: 64, z: 8 }],
+				},
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+
+		assignStaff();
+		ctx.runAllTimers();
+
+		expect(ctx.actionsOfType("peeppickup").length).toBeGreaterThan(0);
+	});
+});
+
+describe("assignStaff (manual) entertainer slots", () => {
+	it("leaves surplus entertainers unassigned when the slots run out", () => {
+		entertainersPerAreaStore.set(2);
+		entertainersTilesPerStaffStore.set(4);
+		const entertainers = [
+			fakeStaff(1, "entertainer"),
+			fakeStaff(2, "entertainer"),
+			fakeStaff(3, "entertainer"),
+			fakeStaff(4, "entertainer"),
+			fakeStaff(5, "entertainer"),
+		];
+		const pathTile = function pathTile() {
+			return {
+				surface: { baseHeight: 0, surfaceStyle: 99, ownership: 1, hasOwnership: true },
+				footpaths: [{ baseZ: 16 }],
+			};
+		};
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"1,1": pathTile(),
+					"1,2": pathTile(),
+					"1,3": pathTile(),
+					"1,4": pathTile(),
+				},
+				{ staff: entertainers },
+			),
+		);
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+
+		assignStaff();
+		ctx.runAllTimers();
+
+		// Four entertainer slots are built (two areas of two shared slots) for
+		// five hired entertainers, so the fifth is left without a patrol area.
+		expect(entertainers[0].patrolArea.tiles).toHaveLength(2);
+		expect(entertainers[1].patrolArea.tiles).toHaveLength(2);
+		expect(entertainers[2].patrolArea.tiles).toHaveLength(2);
+		expect(entertainers[3].patrolArea.tiles).toHaveLength(2);
+		expect(entertainers[4].patrolArea.tiles).toHaveLength(0);
+	});
+});
+
+describe("staff placement helpers", () => {
+	it("isPeepPlaceableTile rejects out-of-map y coordinates", () => {
+		expect(isPeepPlaceableTile(0, -1)).toBe(false);
+		expect(isPeepPlaceableTile(0, 16)).toBe(false);
+	});
+
+	it("findNearestPathInOrderedTiles skips candidate tiles outside the map bounds", () => {
+		const tiles: PathTileInfo[] = [
+			{ x: 2, y: -1, baseHeight: 0, baseZ: 16, isQueue: false, neighbourKeys: [] },
+			{ x: 20, y: 3, baseHeight: 0, baseZ: 16, isQueue: false, neighbourKeys: [] },
+			{ x: 3, y: 20, baseHeight: 0, baseZ: 16, isQueue: false, neighbourKeys: [] },
+		];
+		expect(findNearestPathInOrderedTiles(tiles, 4, 4)).toBe(undefined);
+	});
+
+	it("matchStaffToAreas tolerates chunk neighbours outside the chunk set", () => {
+		const chunks: PathTileInfo[][] = [
+			[{ x: 0, y: 0, baseHeight: 0, baseZ: 16, isQueue: false, neighbourKeys: ["7,7,16"] }],
+			[{ x: 3, y: 0, baseHeight: 0, baseZ: 16, isQueue: false, neighbourKeys: [] }],
+		];
+		const assignments = matchStaffToAreas([fakeStaff(1, "handyman")], chunks);
+		expect(assignments).toHaveLength(1);
+		expect(assignments[0].chunk[0].x).toBe(0);
 	});
 });

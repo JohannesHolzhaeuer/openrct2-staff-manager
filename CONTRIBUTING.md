@@ -50,6 +50,23 @@ version bump):
 
 Add a `!` after the type/scope (e.g. `feat!:`) or a `BREAKING CHANGE:` footer to signal a breaking change.
 
+## Testing and verification
+
+`npm run build` (and therefore every CI run) executes the full verification pipeline:
+
+1. **Format** (`npm run format:check`) — oxfmt; run `npm run format` before committing.
+2. **Lint** (`npm run lint`) — oxlint with the project's `.oxlintrc.json`.
+3. **Tests with coverage** (`npm run coverage`) — the Vitest suite with coverage thresholds enabled.
+4. **MC/DC coverage** (`npm run mcdc`) — re-runs the whole suite with instrumentation and **fails unless
+   every condition in `src/` has an independence pair** (100% modified condition/decision coverage, the
+   DO-178C Level A objective A-5). See the "MC/DC coverage" section in `AGENTS.md` for the tooling under
+   `mcdc/` and how to cover or justify new conditions.
+5. **Typecheck** (`npm run typecheck`) — `tsc --noEmit` for both `src/` and the build tooling.
+
+The dedicated **MC/DC coverage** CI job runs step 4 on Node 24 so structural coverage stays green
+independently of the other checks. When the MC/DC gate fails locally, run `node mcdc/run.ts` for the
+failing-decision report (set `MCDC_CONTEXT=1` to print the surrounding source for each failure).
+
 ## Releasing
 
 1. Merge conventional-commit PRs into `main` via the required PR flow.

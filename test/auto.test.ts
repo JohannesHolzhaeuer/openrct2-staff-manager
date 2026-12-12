@@ -1,5 +1,11 @@
 import { FakeContext, fakeObjects } from "./fake-context";
 import { type FakeSurface, fakeDuck, fakeMap, fakeStaff } from "./fake-map";
+import {
+	HANDYMAN_ORDERS_CLEANUP,
+	STAFF_TYPE_ID_HANDYMAN,
+	hireStaff,
+	isPluginStaffActionInFlight,
+} from "../src/staff";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	autoEnabledStore,
@@ -7,6 +13,7 @@ import {
 	ducksEnabledStore,
 	ducksNeededStore,
 	entertainersEnabledStore,
+	entertainersPerAreaStore,
 	guardsEnabledStore,
 	guardsTilesPerStaffStore,
 	handymenEnabledStore,
@@ -24,6 +31,7 @@ import {
 	resetOwnedWaterTilesForTests,
 	scanFootpathNetwork,
 } from "../src/scan";
+import { isAutoHireInFlight, resetAutoAreas } from "../src/staff-auto";
 import {
 	resetGameContext,
 	resetGameMap,
@@ -32,7 +40,6 @@ import {
 	setGameMap,
 	setGameObjects,
 } from "../src/game";
-import { resetAutoAreas } from "../src/staff-auto";
 
 let ctx: FakeContext = new FakeContext();
 
@@ -192,6 +199,19 @@ describe("automatic tile collection", () => {
 		expect(ctx.pendingTimers).toBe(0);
 	});
 
+	it("reconciles a ghost removal observed more than a second after the preview", () => {
+		setAutoEnabled(true);
+		const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+		try {
+			fireAction("footpathplace", { x: 5 * 32, y: 6 * 32 });
+			now.mockReturnValue(1_000_000 + 1500);
+			fireAction("footpathremove", { x: 5 * 32, y: 6 * 32 });
+		} finally {
+			now.mockRestore();
+		}
+		expect(ctx.pendingTimers).toBe(1);
+	});
+
 	it("runs a debounced full reconciliation after footpath removal", () => {
 		setAutoEnabled(true);
 		fireAction("footpathremove", PATH_TILE_WORLD);
@@ -200,6 +220,27 @@ describe("automatic tile collection", () => {
 		ctx.runAllTimers();
 		expect(ctx.pendingTimers).toBe(0);
 		expect(statusTextStore.get()).not.toBe("");
+	});
+
+	it("reschedules work when a reconcile action lands during a batch", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"5,5": { surface: { baseHeight: 0, hasOwnership: true }, footpaths: [{ baseZ: 0 }] },
+					"6,5": { surface: { baseHeight: 0, hasOwnership: true }, footpaths: [{ baseZ: 0 }] },
+				},
+			),
+		);
+		setAutoEnabled(true);
+		// Queue more tiles than one tick processes so the batch spans ticks.
+		fireAction("landbuyrights", { x1: 0, y1: 0, x2: 20 * 32, y2: 0, setting: 0 });
+		ctx.runPendingTimers();
+		fireAction("staffhire", {});
+		ctx.runAllTimers();
+		// The land batch itself hires nothing (no garden tiles); only the
+		// remembered reconciliation pass produces staffhire actions.
+		expect(ctx.actionsOfType("staffhire").length).toBeGreaterThan(0);
 	});
 
 	it("schedules processing immediately for a land purchase", () => {
@@ -395,6 +436,66 @@ describe("automatic tile collection", () => {
 		setAutoEnabled(true);
 		setAutoEnabled(false);
 		guardsTilesPerStaffStore.set(33);
+		expect(ctx.pendingTimers).toBe(0);
+	});
+
+	it("reconciles external staff actions when nothing is in flight", () => {
+		ctx.deferActions = true;
+		setAutoEnabled(true);
+		fireAction("staffhire", {});
+		expect(ctx.pendingTimers).toBe(1);
+	});
+
+	it("ignores staff actions while only a manual hire is in flight", () => {
+		ctx.deferActions = true;
+		setAutoEnabled(true);
+		hireStaff(
+			{ staffTypeId: STAFF_TYPE_ID_HANDYMAN, orders: HANDYMAN_ORDERS_CLEANUP, countToHire: 1 },
+			function onManualHired() {
+				/* the result is irrelevant here */
+			},
+		);
+		fireAction("staffhire", {});
+		expect(ctx.pendingTimers).toBe(0);
+		fireAction("stafffire", {});
+		expect(ctx.pendingTimers).toBe(0);
+		ctx.runAllActionCallbacks();
+	});
+
+	it("ignores staff actions while an automatic hire is in flight", () => {
+		ctx.deferActions = true;
+		setAutoEnabled(true);
+		fireAction("footpathplace", PATH_TILE_WORLD);
+		ctx.runPendingTimers();
+		expect(ctx.pendingActionCallbacks).toBeGreaterThan(0);
+
+		fireAction("stafffire", {});
+		expect(ctx.pendingTimers).toBe(0);
+		fireAction("staffhire", {});
+		expect(ctx.pendingTimers).toBe(0);
+		ctx.runAllActionCallbacks();
+	});
+
+	it("reacts to staff actions when a hire throws before the action dispatches", () => {
+		ctx.deferActions = true;
+		handymenEnabledStore.set(false);
+		guardsEnabledStore.set(false);
+		mechanicsEnabledStore.set(false);
+		entertainersPerAreaStore.set(1);
+		const objects = fakeObjects([]);
+		objects.getAllObjects = function brokenObjectManager(): LoadedObject[] {
+			throw new Error("object manager unavailable");
+		};
+		setGameObjects(objects);
+		setAutoEnabled(true);
+		fireAction("footpathplace", PATH_TILE_WORLD);
+		ctx.runPendingTimers();
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
+		// The automatic hire never dispatched, but its in-flight flag is set;
+		// an external staff action is treated as this plugin's own and ignored.
+		expect(isAutoHireInFlight()).toBe(true);
+		expect(isPluginStaffActionInFlight()).toBe(false);
+		fireAction("stafffire", {});
 		expect(ctx.pendingTimers).toBe(0);
 	});
 

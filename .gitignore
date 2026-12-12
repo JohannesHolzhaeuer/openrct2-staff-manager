@@ -1,6 +1,8 @@
 node_modules/
 dist/
 coverage/
+mcdc-out/
+mcdc-coverage.json
 *.log
 # Visual Studio per-user project settings (e.g. *.esproj.user)
 *.user

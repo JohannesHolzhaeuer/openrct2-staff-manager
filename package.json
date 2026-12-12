@@ -8,7 +8,7 @@
   "main": "dist/staff-manager.js",
   "scripts": {
     "build": "npm run verify && npm run bundle && node deploy.ts",
-    "verify": "npm run format:check && npm run lint && npm run coverage && npm run typecheck",
+    "verify": "npm run format:check && npm run lint && npm run coverage && npm run mcdc && npm run typecheck",
     "dev": "npm run bundle && node deploy.ts",
     "bundle": "node bundle.ts",
     "lint": "oxlint .",
@@ -18,6 +18,7 @@
     "watch": "node bundle.ts --watch",
     "test": "vitest run --reporter=tap --no-color",
     "coverage": "vitest run --coverage --no-color",
+    "mcdc": "node mcdc/run.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "prepare": "husky"
   },
@@ -33,6 +34,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "esbuild": "^0.28.2",
     "husky": "^9.1.7",
+    "oxc-parser": "^0.162.0",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
     "typescript": "~7.0.0",
