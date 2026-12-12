@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/compare/v0.17.0...v0.18.0) (2026-12-12)
+
+
+### Features
+
+* automate duck population management ([#127](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/issues/127)) ([43ed1b8](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/commit/43ed1b8a16a3724db795c4eaf5e47c8180d328c0))
+
 ## [0.17.0](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/compare/v0.16.1...v0.17.0) (2026-12-01)
 
 
