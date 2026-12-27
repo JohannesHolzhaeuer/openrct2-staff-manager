@@ -678,22 +678,42 @@ interface AdjustmentPreview {
 }
 
 const calculateAdjustmentPreview = function calculateAdjustmentPreview(): AdjustmentPreview {
-	const counts: { hired: number; needed: number }[] = [
-		{ hired: handymenHiredStore.get(), needed: handymenNeededStore.get() },
-		{ hired: guardsHiredStore.get(), needed: guardsNeededStore.get() },
-		{ hired: entertainersHiredStore.get(), needed: entertainersNeededStore.get() },
-		{ hired: mechanicsHiredStore.get(), needed: mechanicsNeededStore.get() },
-	];
-	return counts.reduce<AdjustmentPreview>(
-		function sumPreview(preview, count) {
-			const difference = count.needed - count.hired;
-			preview.hire += Math.max(0, difference);
-			preview.fire += Math.max(0, -difference);
-			preview.reassign += count.needed;
-			return preview;
+	const counts: { enabled: boolean; hired: number; needed: number }[] = [
+		{
+			enabled: handymenEnabledStore.get(),
+			hired: handymenHiredStore.get(),
+			needed: handymenNeededStore.get(),
 		},
-		{ hire: 0, fire: 0, reassign: 0 },
-	);
+		{
+			enabled: guardsEnabledStore.get(),
+			hired: guardsHiredStore.get(),
+			needed: guardsNeededStore.get(),
+		},
+		{
+			enabled: entertainersEnabledStore.get(),
+			hired: entertainersHiredStore.get(),
+			needed: entertainersNeededStore.get(),
+		},
+		{
+			enabled: mechanicsEnabledStore.get(),
+			hired: mechanicsHiredStore.get(),
+			needed: mechanicsNeededStore.get(),
+		},
+	];
+	return counts
+		.filter(function isManagedGroup(count) {
+			return count.enabled;
+		})
+		.reduce<AdjustmentPreview>(
+			function sumPreview(preview, count) {
+				const difference = count.needed - count.hired;
+				preview.hire += Math.max(0, difference);
+				preview.fire += Math.max(0, -difference);
+				preview.reassign += count.needed;
+				return preview;
+			},
+			{ hire: 0, fire: 0, reassign: 0 },
+		);
 };
 
 const previewText = function previewText(preview: AdjustmentPreview): string {

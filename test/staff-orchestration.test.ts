@@ -227,6 +227,40 @@ describe("adjustStaffCounts", () => {
 		expect(fires.map((f) => f.args.id)).toEqual([1, 2]);
 	});
 
+	it("leaves disabled staff types untouched during adjustment", () => {
+		const handyman = fakeStaff(1, "handyman", HANDYMAN_ORDERS_CLEANUP);
+		setGameMap(
+			fakeMap(
+				{ x: 8, y: 8 },
+				{},
+				{
+					staff: [
+						handyman,
+						fakeStaff(2, "security"),
+						fakeStaff(3, "entertainer"),
+						fakeStaff(4, "mechanic"),
+					],
+				},
+			),
+		);
+		handymenEnabledStore.set(false);
+		guardsEnabledStore.set(false);
+		entertainersEnabledStore.set(false);
+		mechanicsEnabledStore.set(false);
+		handymenCleanupNeededStore.set(0);
+		handymenGardeningNeededStore.set(0);
+		guardsNeededStore.set(0);
+		entertainersNeededStore.set(0);
+		mechanicsNeededStore.set(0);
+
+		adjustStaffCounts();
+		ctx.runAllTimers();
+
+		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
+		expect(ctx.actionsOfType("staffhire")).toHaveLength(0);
+		expect(handyman.orders).toBe(HANDYMAN_ORDERS_CLEANUP);
+	});
+
 	it("skips staff without ids while sorting surplus handymen", () => {
 		const staff = [1, 2].map(() => {
 			// eslint-disable-next-line unicorn/no-null -- invalid staff ids are ignored by fire collection.
@@ -349,15 +383,15 @@ describe("countStaffedRideExitFronts", () => {
 			fakeMap(
 				{ x: 16, y: 16 },
 				{
-					// exit at (2,2) facing east -> front is (2,3)
+					// exit at (2,2) whose front path is south at (2,3) -> direction 3
 					"2,3": { footpaths: [{ baseZ: 16 }] },
-					// exit at (5,5) facing north -> front is (4,5) with no path
+					// exit at (5,5) whose front side is west at (4,5), with no path
 					"4,5": {},
 				},
 				{
 					rides: [
 						fakeRide("ride", [
-							{ exit: { x: 2 * 32, y: 2 * 32, z: 16, direction: 0 } as never },
+							{ exit: { x: 2 * 32, y: 2 * 32, z: 16, direction: 3 } as never },
 							{ exit: { x: 5 * 32, y: 5 * 32, z: 16, direction: 2 } as never },
 						]),
 						fakeRide("shop", [{ exit: { x: 3 * 32, y: 3 * 32, z: 16, direction: 0 } as never }]),
@@ -370,7 +404,7 @@ describe("countStaffedRideExitFronts", () => {
 				},
 			),
 		);
-		// The exit facing north has no footpath in front -> not staffed.
+		// The west-facing exit has no footpath in front -> not staffed.
 		expect(countStaffedRideExitFronts()).toBe(1);
 	});
 });
@@ -534,11 +568,10 @@ describe("assignStaff (manual mechanics)", () => {
 		};
 	};
 
-	// Ride exit at direction 1 (DIRECTION_OFFSETS[1] = +Y) so its "front" is the
-	// tile below it, at the given baseZ.
+	// Ride exit at direction 3 so its front path is the tile below it.
 	const exitRide = function exitRide(exitX: number, exitY: number) {
 		return fakeRide("ride", [
-			{ exit: { x: exitX * 32, y: exitY * 32, z: 16, direction: 1 } as never },
+			{ exit: { x: exitX * 32, y: exitY * 32, z: 16, direction: 3 } as never },
 		]);
 	};
 
@@ -555,7 +588,7 @@ describe("assignStaff (manual mechanics)", () => {
 			fakeMap(
 				{ x: 16, y: 16 },
 				{
-					// Exit at (2,2) facing +Y -> front tile (2,3).
+					// Exit at (2,2) -> front tile (2,3).
 					"2,2": pathTile(),
 					"2,3": pathTile(),
 					// The mechanic stands on this footpath tile, so it is idle/teleportable.
@@ -589,7 +622,7 @@ describe("assignStaff (manual mechanics)", () => {
 			fakeMap(
 				{ x: 16, y: 16 },
 				{
-					// Exit at (2,2) facing +Y -> front tile (2,3). The ride's second
+					// Exit at (2,2) -> front tile (2,3). The ride's second
 					// station has no exit at all, so it is never assigned.
 					"2,2": pathTile(),
 					"2,3": pathTile(),
@@ -598,7 +631,7 @@ describe("assignStaff (manual mechanics)", () => {
 				{
 					rides: [
 						fakeRide("ride", [
-							{ exit: { x: 64, y: 64, z: 16, direction: 1 } as never },
+							{ exit: { x: 64, y: 64, z: 16, direction: 3 } as never },
 							{ exit: undefined },
 						]),
 					],
@@ -633,7 +666,7 @@ describe("assignStaff (manual mechanics)", () => {
 						fakeRide("shop", []),
 						fakeRide("ride", [
 							{ exit: undefined },
-							{ exit: { x: 64, y: 64, z: 16, direction: 1 } as never },
+							{ exit: { x: 64, y: 64, z: 16, direction: 3 } as never },
 						]),
 					],
 					staff: [mechanic],
@@ -758,11 +791,11 @@ describe("assignStaff (manual mechanics)", () => {
 });
 
 describe("adjustAndAssignAutoMechanics", () => {
-	// Ride exit at (ex,ey) facing direction 1 (front = below), with a path in front.
+	// Ride exit at (ex,ey) whose front path is below, with a path in front.
 	const exitWithFront = function exitWithFront(ex: number, ey: number) {
 		return {
 			rides: [
-				fakeRide("ride", [{ exit: { x: ex * 32, y: ey * 32, z: 16, direction: 1 } as never }]),
+				fakeRide("ride", [{ exit: { x: ex * 32, y: ey * 32, z: 16, direction: 3 } as never }]),
 			],
 			tiles: {
 				[`${ex},${ey + 1}`]: {

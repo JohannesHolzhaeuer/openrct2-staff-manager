@@ -347,7 +347,7 @@ describe("countRideExits", () => {
 				{ "1,2": { footpaths: [{ baseZ: 0 }] } },
 				{
 					rides: [
-						fakeRide("ride", [{ exit: { x: 2 * 32, y: 2 * 32, z: 0, direction: 0 } as never }]),
+						fakeRide("ride", [{ exit: { x: 2 * 32, y: 2 * 32, z: 0, direction: 2 } as never }]),
 						fakeRide("ride", [{ exit: undefined }]),
 						// Shops don't need mechanics.
 						fakeRide("shop", [{ exit: { x: 5 * 32, y: 5 * 32, z: 0, direction: 0 } as never }]),
@@ -356,5 +356,21 @@ describe("countRideExits", () => {
 			),
 		);
 		expect(countRideExits()).toBe(1);
+	});
+
+	it("does not count an exit whose only path is on an unrelated side", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				// Path west of the exit; direction 0 expects the front path east.
+				{ "1,2": { footpaths: [{ baseZ: 0 }] } },
+				{
+					rides: [
+						fakeRide("ride", [{ exit: { x: 2 * 32, y: 2 * 32, z: 0, direction: 0 } as never }]),
+					],
+				},
+			),
+		);
+		expect(countRideExits()).toBe(0);
 	});
 });

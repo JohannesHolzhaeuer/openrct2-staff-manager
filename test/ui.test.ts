@@ -408,6 +408,32 @@ describe("openWindow", () => {
 		expect(statusTextStore.get()).toContain(expected);
 	});
 
+	it("ignores disabled staff groups in the preview and leaves their staff untouched", async () => {
+		setGameMap(
+			fakeMap(
+				{ x: 1, y: 1 },
+				{},
+				{
+					staff: [fakeStaffWithPatrol(1, "entertainer"), fakeStaffWithPatrol(2, "entertainer")],
+				},
+			),
+		);
+		entertainersEnabledStore.set(false);
+		const { openWindow } = await import("../src/ui");
+		openWindow();
+		const statuses: string[] = [];
+		const unsubscribe = statusTextStore.subscribe((value) => {
+			statuses.push(value);
+		});
+		clickButton("Adjust and assign");
+		unsubscribe();
+		ctx.runAllTimers();
+
+		expect(openedWindows).toHaveLength(1);
+		expect(statuses.some((value) => value.includes("hire 0, fire 0"))).toBe(true);
+		expect(ctx.actionsOfType("stafffire")).toHaveLength(0);
+	});
+
 	it("applies a zero-fire adjustment without a confirmation window", async () => {
 		const { openWindow } = await import("../src/ui");
 		openWindow();

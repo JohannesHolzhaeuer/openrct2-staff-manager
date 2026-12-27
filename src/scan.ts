@@ -774,7 +774,10 @@ interface GardeningSweepState {
 	ownedTiles: number;
 	ownedWaterTiles: CoordsXYZ[];
 	isGardenTile: Set<string>;
-	connectorKeys: Set<string>;
+	// Owned plain (non-queue, non-ghost) footpath levels on each connector tile,
+	// so a gardener can walk across a path between garden work tiles only when
+	// the path actually meets the adjacent terrain/other path at that height.
+	connectorPathsByKey: Map<string, FootpathGeometry[]>;
 	surfacesByKey: Map<string, SurfaceElement | undefined>;
 	grassStyleIndices: Set<number>;
 }
@@ -785,9 +788,7 @@ const newGardeningSweepState = function newGardeningSweepState(): GardeningSweep
 		ownedTiles: 0,
 		ownedWaterTiles: [],
 		isGardenTile: new Set<string>(),
-		// Owned footpath tiles that act as walkable connectors between garden work
-		// tiles, so a gardener can reach (and join) grass areas split by a path.
-		connectorKeys: new Set<string>(),
+		connectorPathsByKey: new Map<string, FootpathGeometry[]>(),
 		surfacesByKey: new Map<string, SurfaceElement | undefined>(),
 		grassStyleIndices: grassSurfaceStyleIndices(),
 	};
@@ -819,17 +820,22 @@ const scanGardeningColumn = function scanGardeningColumn(
 			if (!hasBlockingElement(tile, surfaceBaseZOr0(surface))) {
 				const footpaths = findFootpathElementsOnTile(tile);
 				if (0 < footpaths.length) {
-					// An owned plain (non-queue) footpath tile is a walkable connector: it
-					// is not mowed itself, but it lets a gardener walk across it and join
-					// garden areas that a path would otherwise split. Queue tiles are NOT
+					// An owned plain (non-queue, non-ghost) footpath tile may act as a
+					// walkable connector between garden work tiles. Queue tiles are NOT
 					// connectors - a queue has railing/fencing the gardener cannot step off
-					// onto the adjacent grass, so they are excluded here (and being footpaths
-					// they were never counted as garden work anyway).
-					const hasPlainPath = footpaths.some(function isNonQueuePath(fp) {
-						return !fp.isQueue;
+					// onto the adjacent grass - and ghost placements are not real paths.
+					// Whether an actual path level meets the adjacent terrain is decided
+					// height-aware while grouping.
+					const plainPaths = footpaths.filter(function isPlainPath(fp) {
+						return !fp.isQueue && !fp.isGhost;
 					});
-					if (hasPlainPath) {
-						state.connectorKeys.add(tileKeyStr);
+					if (0 < plainPaths.length) {
+						state.connectorPathsByKey.set(
+							tileKeyStr,
+							plainPaths.map(function toGeometry(fp) {
+								return { baseZ: fp.baseZ, slopeDirection: fp.slopeDirection };
+							}),
+						);
 					}
 				} else {
 					// A tile is mowable only if its surface is a grass-family style
@@ -852,6 +858,32 @@ const scanGardeningColumn = function scanGardeningColumn(
 	}
 };
 
+// OpenRCT2's minimum land/path height is one full height level above Z=0
+// (kMinimumLandHeight = 2, kCoordsZStep = 8). Test fixtures (and flat-map
+// snapshots) often use 0 as ground level, so clamp both terrain and path edge
+// heights to the same baseline before comparing them.
+const MIN_GARDEN_WALK_Z = 16;
+
+// The world-Z height of a land surface's walking level: OpenRCT2 stores
+// SurfaceElement.baseHeight in 8-unit steps (kCoordsZStep).
+const surfaceWalkZ = function surfaceWalkZ(surface: SurfaceElement | undefined): number {
+	return Math.max(surfaceBaseHeightOr0(surface) * 8, MIN_GARDEN_WALK_Z);
+};
+
+const pathEdgeWalkZ = function pathEdgeWalkZ(
+	footpath: FootpathGeometry,
+	direction: number,
+): number {
+	return Math.max(footpathEdgeZ(footpath, direction), MIN_GARDEN_WALK_Z);
+};
+
+interface GardenWalkState {
+	x: number;
+	y: number;
+	// Index into connectorPathsByKey for the tile, or -1 for a garden work tile.
+	pathIndex: number;
+}
+
 // Groups the classified garden tiles into connected components. Runs once, after
 // the column sweep above has visited every owned tile.
 const groupGardeningTiles = function groupGardeningTiles(state: GardeningSweepState): {
@@ -861,81 +893,133 @@ const groupGardeningTiles = function groupGardeningTiles(state: GardeningSweepSt
 	workCounts: number[];
 } {
 	const isGardenTile = state.isGardenTile;
-	const connectorKeys = state.connectorKeys;
+	const connectorPathsByKey = state.connectorPathsByKey;
 	// workCounts[i] = number of mowable/waterable tiles in areas[i]; path connectors
 	// in an area don't count toward gardener staffing.
 	const workCounts: number[] = [];
 	const areas: PathTileInfo[][] = [];
-	const visited = new Set<string>();
-	// A walkable node is either a garden work tile or a footpath connector tile.
-	// Built once up front: it is identical for every component, so rebuilding it
-	// per component made the grouping cost O(components x garden tiles).
-	const walkKeys = new Set<string>(connectorKeys);
-	isGardenTile.forEach(function addWalkKey(k) {
-		walkKeys.add(k);
-	});
+	const visitedStates = new Set<string>();
+	const stateKey = function stateKey(x: number, y: number, pathIndex: number): string {
+		return -1 === pathIndex ? `g:${x},${y}` : `p:${x},${y}:${pathIndex}`;
+	};
 	isGardenTile.forEach(function visitGardenTile(key) {
-		if (visited.has(key)) {
+		if (visitedStates.has(`g:${key}`)) {
 			return;
 		}
 		const parts = key.split(",");
 		const startX = parseInt(parts[0], 10);
 		const startY = parseInt(parts[1], 10);
-		const component: PathTileInfo[] = [];
-		const stack: CoordsXY[] = [{ x: startX, y: startY }];
-		visited.add(key);
-		let workTileCount = 0;
-		while (0 < stack.length) {
-			const current = stack.pop() as CoordsXY;
-			const currentKey = tileKey(current.x, current.y);
-			const surface = state.surfacesByKey.get(currentKey);
-			const info: PathTileInfo = {
-				x: current.x,
-				y: current.y,
-				baseHeight: surfaceBaseHeightOr0(surface),
-				baseZ: surfaceBaseZOr0(surface),
-				isQueue: false,
-				isConnector: connectorKeys.has(currentKey),
-				neighbourKeys: [],
-			};
-			component.push(info);
-			if (!info.isConnector) {
-				workTileCount++;
+		const infoByTile = new Map<string, PathTileInfo>();
+		const ensureInfo = function ensureInfo(tx: number, ty: number): PathTileInfo {
+			const tileKeyStr = tileKey(tx, ty);
+			let info = infoByTile.get(tileKeyStr);
+			if (!info) {
+				const surface = state.surfacesByKey.get(tileKeyStr);
+				info = {
+					x: tx,
+					y: ty,
+					baseHeight: surfaceBaseHeightOr0(surface),
+					baseZ: surfaceBaseZOr0(surface),
+					isQueue: false,
+					isConnector: connectorPathsByKey.has(tileKeyStr),
+					neighbourKeys: [],
+				};
+				infoByTile.set(tileKeyStr, info);
 			}
-			for (const offset of CARDINAL_NEIGHBOUR_OFFSETS) {
-				const neighbour = { x: current.x + offset.x, y: current.y + offset.y };
+			return info;
+		};
+		const linkTiles = function linkTiles(from: CoordsXY, to: CoordsXY): void {
+			const fromInfo = ensureInfo(from.x, from.y);
+			const toInfo = ensureInfo(to.x, to.y);
+			const fromNodeKey = pathNodeKey(from.x, from.y, fromInfo.baseZ);
+			const toNodeKey = pathNodeKey(to.x, to.y, toInfo.baseZ);
+			if (!fromInfo.neighbourKeys.includes(toNodeKey)) {
+				fromInfo.neighbourKeys.push(toNodeKey);
+			}
+			if (!toInfo.neighbourKeys.includes(fromNodeKey)) {
+				toInfo.neighbourKeys.push(fromNodeKey);
+			}
+		};
+		const stack: GardenWalkState[] = [{ x: startX, y: startY, pathIndex: -1 }];
+		visitedStates.add(stateKey(startX, startY, -1));
+		const enqueue = function enqueue(x: number, y: number, pathIndex: number): void {
+			const nextKey = stateKey(x, y, pathIndex);
+			if (!visitedStates.has(nextKey)) {
+				visitedStates.add(nextKey);
+				stack.push({ x: x, y: y, pathIndex: pathIndex });
+			}
+		};
+		while (0 < stack.length) {
+			const current = stack.pop() as GardenWalkState;
+			const currentCoords: CoordsXY = { x: current.x, y: current.y };
+			const currentKey = tileKey(current.x, current.y);
+			const currentSurface = state.surfacesByKey.get(currentKey);
+			ensureInfo(current.x, current.y);
+			const currentPath =
+				-1 === current.pathIndex
+					? undefined
+					: (connectorPathsByKey.get(currentKey) as FootpathGeometry[])[current.pathIndex];
+			for (const direction of DIRECTION_OFFSETS.keys()) {
+				const offset = DIRECTION_OFFSETS[direction];
+				const neighbour: CoordsXY = {
+					x: current.x + offset.x,
+					y: current.y + offset.y,
+				};
 				const neighbourKey = tileKey(neighbour.x, neighbour.y);
-				const neighbourSurface = state.surfacesByKey.get(neighbourKey);
-				// Walk on to any walkable node (garden work or connector footpath tile).
-				if (
-					walkKeys.has(neighbourKey) &&
-					// Two neighbouring land tiles only belong to the same area if
-					// staff can actually walk between them: a difference of more
-					// than one height level (2 baseHeight steps, the most a
-					// sloped tile can span) means a cliff/wall of terrain that
-					// cannot be climbed, so the tiles must end up in separate
-					// areas rather than in one patrol area a handyman gets stuck
-					// in.
-					surfacesConnect(surface, neighbourSurface) &&
-					// A park fence on either side of the shared edge blocks
-					// walking between the two tiles, so they must remain separate areas.
-					!surfaceFenceBlocksWalking(current, neighbour)
-				) {
-					// Neighbour nodes are keyed by (x, y, baseZ) like the path network (see
-					// pathNodeKey), so the link points at the neighbour's surface-height node.
-					// Only the outbound edge is recorded; the neighbour records its own edge
-					// back to this tile when it is walked, so both directions land.
-					const neighbourNodeKey = pathNodeKey(
-						neighbour.x,
-						neighbour.y,
-						surfaceBaseZOr0(neighbourSurface),
-					);
-					info.neighbourKeys.push(neighbourNodeKey);
-					if (!visited.has(neighbourKey)) {
-						visited.add(neighbourKey);
-						stack.push(neighbour);
+				const neighbourPaths = connectorPathsByKey.get(neighbourKey);
+				if (neighbourPaths || isGardenTile.has(neighbourKey)) {
+					const neighbourSurface = state.surfacesByKey.get(neighbourKey);
+					// Two neighbouring land tiles only belong to the same area if staff
+					// can actually walk between them: a difference of more than one
+					// height level (2 baseHeight steps) is a cliff, and a park fence on
+					// either side of the shared edge blocks walking.
+					if (
+						surfacesConnect(currentSurface, neighbourSurface) &&
+						!surfaceFenceBlocksWalking(currentCoords, neighbour)
+					) {
+						if (undefined === currentPath) {
+							// Leaving a garden work tile: either walk onto a neighbouring
+							// garden tile, or onto a plain footpath level whose edge on this
+							// shared side meets the grass height.
+							if (neighbourPaths) {
+								const terrainZ = surfaceWalkZ(currentSurface);
+								for (let j = 0; j < neighbourPaths.length; j++) {
+									if (pathEdgeWalkZ(neighbourPaths[j], oppositeDirection(direction)) === terrainZ) {
+										linkTiles(currentCoords, neighbour);
+										enqueue(neighbour.x, neighbour.y, j);
+									}
+								}
+							} else {
+								linkTiles(currentCoords, neighbour);
+								enqueue(neighbour.x, neighbour.y, -1);
+							}
+						} else if (neighbourPaths) {
+							// Crossing between connector paths: the two path levels must meet
+							// at the same height on their shared edge.
+							for (let j = 0; j < neighbourPaths.length; j++) {
+								if (
+									pathEdgeWalkZ(currentPath, direction) ===
+									pathEdgeWalkZ(neighbourPaths[j], oppositeDirection(direction))
+								) {
+									linkTiles(currentCoords, neighbour);
+									enqueue(neighbour.x, neighbour.y, j);
+								}
+							}
+						} else if (pathEdgeWalkZ(currentPath, direction) === surfaceWalkZ(neighbourSurface)) {
+							// Leaving a connector path onto neighbouring garden terrain at
+							// the height of the path's edge facing that terrain.
+							linkTiles(currentCoords, neighbour);
+							enqueue(neighbour.x, neighbour.y, -1);
+						}
 					}
 				}
+			}
+		}
+		const component = [...infoByTile.values()];
+		let workTileCount = 0;
+		for (const info of component) {
+			if (!info.isConnector) {
+				workTileCount++;
 			}
 		}
 		areas.push(component);
