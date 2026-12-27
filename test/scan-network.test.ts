@@ -648,4 +648,151 @@ describe("gardening grouping", () => {
 		// Each grass tile forms its own one-tile area.
 		expect(gardenAreaSizesStore.get().toSorted()).toEqual([1, 1]);
 	});
+
+	it("does not join ground grass across an elevated bridge path", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"2,2": ownedGrassTile(2, 2),
+					"3,2": {
+						surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 32 }],
+					},
+					"4,2": ownedGrassTile(4, 2),
+				},
+			),
+		);
+		setGameObjects(fakeObjects(["grass", "grass_clumps", "dirt"]));
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		expect(gardenAreaSizesStore.get().toSorted()).toEqual([1, 1]);
+	});
+
+	it("joins garden tiles across a sloped ground path that meets both sides", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"2,2": {
+						surface: { baseHeight: 2, baseZ: 16, surfaceStyle: 0, hasOwnership: true },
+					},
+					"3,2": {
+						surface: { baseHeight: 2, baseZ: 16, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16, slopeDirection: 2 }],
+					},
+					"4,2": {
+						surface: { baseHeight: 4, baseZ: 32, surfaceStyle: 0, hasOwnership: true },
+					},
+				},
+			),
+		);
+		setGameObjects(fakeObjects(["grass", "grass_clumps", "dirt"]));
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		expect(gardenAreaSizesStore.get()).toEqual([2]);
+	});
+
+	it("joins garden tiles across two connected ground path tiles", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"2,2": {
+						surface: { baseHeight: 2, baseZ: 16, surfaceStyle: 0, hasOwnership: true },
+					},
+					"3,2": {
+						surface: { baseHeight: 2, baseZ: 16, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16 }],
+					},
+					"4,2": {
+						surface: { baseHeight: 2, baseZ: 16, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16 }],
+					},
+					"5,2": {
+						surface: { baseHeight: 2, baseZ: 16, surfaceStyle: 0, hasOwnership: true },
+					},
+				},
+			),
+		);
+		setGameObjects(fakeObjects(["grass", "grass_clumps", "dirt"]));
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		expect(gardenAreaSizesStore.get()).toEqual([2]);
+	});
+
+	it("keeps ground grass separate across a path level that is not walkable from it", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"1,1": {
+						surface: { baseHeight: 2, baseZ: 16, surfaceStyle: 0, hasOwnership: true },
+					},
+					"2,1": {
+						surface: { baseHeight: 2, baseZ: 16, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16 }],
+					},
+					"2,2": {
+						surface: { baseHeight: 4, baseZ: 32, surfaceStyle: 0, hasOwnership: true },
+					},
+					"3,1": {
+						surface: { baseHeight: 2, baseZ: 16, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 32 }],
+					},
+					"4,1": {
+						surface: { baseHeight: 4, baseZ: 32, surfaceStyle: 0, hasOwnership: true },
+					},
+				},
+			),
+		);
+		setGameObjects(fakeObjects(["grass", "grass_clumps", "dirt"]));
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		expect(gardenAreaSizesStore.get().toSorted()).toEqual([1, 1, 1]);
+	});
+
+	it("does not let one stacked connector tile bridge two disconnected path levels", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"2,2": {
+						surface: { baseHeight: 2, baseZ: 16, surfaceStyle: 0, hasOwnership: true },
+					},
+					"3,2": {
+						surface: { baseHeight: 2, baseZ: 16, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16 }, { baseZ: 32 }],
+					},
+					"4,2": {
+						surface: { baseHeight: 4, baseZ: 32, surfaceStyle: 0, hasOwnership: true },
+					},
+				},
+			),
+		);
+		setGameObjects(fakeObjects(["grass", "grass_clumps", "dirt"]));
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		expect(gardenAreaSizesStore.get().toSorted()).toEqual([1, 1]);
+	});
+
+	it("does not use a ghost footpath as a gardening connector", () => {
+		setGameMap(
+			fakeMap(
+				{ x: 16, y: 16 },
+				{
+					"2,2": ownedGrassTile(2, 2),
+					"3,2": {
+						surface: { baseHeight: 0, surfaceStyle: 99, hasOwnership: true },
+						footpaths: [{ baseZ: 16, isGhost: true }],
+					},
+					"4,2": ownedGrassTile(4, 2),
+				},
+			),
+		);
+		setGameObjects(fakeObjects(["grass", "grass_clumps", "dirt"]));
+		scanFootpathNetwork();
+		ctx.runAllTimers();
+		expect(gardenAreaSizesStore.get().toSorted()).toEqual([1, 1]);
+	});
 });

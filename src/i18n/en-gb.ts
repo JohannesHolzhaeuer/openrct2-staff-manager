@@ -20,7 +20,7 @@ export const enGB: Translations = {
 	"apply.preview": "Adjustment preview: hire {0}, fire {1}, reassign up to {2}.",
 	"confirm.title": "Confirm staff adjustment",
 	"confirm.fireWarning":
-		"This adjustment fires {0} staff member(s), including anyone made surplus by disabled management groups. No staff are changed until you confirm.",
+		"This adjustment fires {0} staff member(s). No staff are changed until you confirm.",
 	"confirm.cancel": "Cancel",
 	"confirm.adjust": "Fire {0} and adjust",
 	"progress.tooltip": "Progress of the running Adjust staff count/Assign pass.",
@@ -47,13 +47,13 @@ export const enGB: Translations = {
 
 	"staffGroup.enabled": "Enabled",
 	"staffGroup.enabledTooltip":
-		"Whether this staff type is managed. Unticking sets Needed to zero; the next confirmed adjustment fires its staff.",
+		"Whether this staff type is managed. Unticking sets Needed to zero and leaves its existing staff untouched by Adjust and assign and automatic reconciliation.",
 	"staffGroup.handymen.title": "Handymen",
 	"staffGroup.guards.title": "Guards",
 	"staffGroup.mechanics.title": "Mechanics",
 	"staffGroup.entertainers.title": "Entertainers",
 	"staffGroup.entertainers.enabledTooltip":
-		"Whether entertainers are managed. Unticking sets Needed to zero; the next confirmed adjustment fires them.",
+		"Whether entertainers are managed. Unticking sets Needed to zero and leaves existing entertainers untouched by Adjust and assign and automatic reconciliation.",
 	"staffGroup.ducks.title": "Ducks",
 	"staffGroup.ducks.enabledTooltip":
 		"Whether ducks are managed. Unticking sets Needed to zero; the next confirmed adjustment or automatic reconciliation removes all ducks.",

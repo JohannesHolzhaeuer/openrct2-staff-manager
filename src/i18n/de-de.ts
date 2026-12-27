@@ -20,7 +20,7 @@ export const deDE: Translations = {
 	"apply.preview": "Vorschau: {0} einstellen, {1} entlassen, bis zu {2} neu zuweisen.",
 	"confirm.title": "Personalanpassung bestätigen",
 	"confirm.fireWarning":
-		"Diese Anpassung entlässt {0} Personalmitglied(er), einschließlich überschüssigem Personal deaktivierter Verwaltungsgruppen. Erst nach Bestätigung wird Personal verändert.",
+		"Diese Anpassung entlässt {0} Personalmitglied(er). Erst nach Bestätigung wird Personal verändert.",
 	"confirm.cancel": "Abbrechen",
 	"confirm.adjust": "{0} entlassen und anpassen",
 	"progress.tooltip": "Fortschritt des laufenden Vorgangs Personalanzahl anpassen/Zuweisen.",
@@ -47,13 +47,13 @@ export const deDE: Translations = {
 
 	"staffGroup.enabled": "Aktiviert",
 	"staffGroup.enabledTooltip":
-		"Ob dieser Personaltyp verwaltet wird. Deaktivieren setzt Bedarf auf null; die nächste bestätigte Anpassung entlässt dieses Personal.",
+		"Ob dieser Personaltyp verwaltet wird. Deaktivieren setzt Bedarf auf null und lässt vorhandenes Personal bei Anpassen und zuweisen sowie beim automatischen Abgleich unverändert.",
 	"staffGroup.handymen.title": "Hausmeister",
 	"staffGroup.guards.title": "Wachen",
 	"staffGroup.mechanics.title": "Mechaniker",
 	"staffGroup.entertainers.title": "Maskottchen",
 	"staffGroup.entertainers.enabledTooltip":
-		"Ob Maskottchen verwaltet werden. Deaktivieren setzt Bedarf auf null; die nächste bestätigte Anpassung entlässt sie.",
+		"Ob Maskottchen verwaltet werden. Deaktivieren setzt Bedarf auf null und lässt vorhandene Maskottchen bei Anpassen und zuweisen sowie beim automatischen Abgleich unverändert.",
 	"staffGroup.ducks.title": "Enten",
 	"staffGroup.ducks.enabledTooltip":
 		"Ob Enten verwaltet werden. Deaktivieren setzt Benötigt auf null; die nächste bestätigte Anpassung oder der nächste automatische Abgleich entfernt alle Enten.",

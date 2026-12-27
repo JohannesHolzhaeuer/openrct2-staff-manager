@@ -359,34 +359,51 @@ let staffAdjustmentErrors: string[] = [];
 
 export const adjustStaffCounts = function adjustStaffCounts(onComplete?: () => void): void {
 	staffAdjustmentErrors = [];
-	// Reuse existing handymen for a changed cleanup/gardening split before
-	// deciding that one purpose must be fired and the other newly hired.
-	reassignHandymenOrders();
 	// Snapshot the needed counts and collect every hire/fire action to run
 	// before issuing any of them, so the task list isn't affected by staff
-	// created/removed while it is being worked through.
-	const tasks: StaffAdjustTask[] = [
-		...collectHandymanTasks("cleanup", handymenCleanupNeededStore.get()),
-		...collectHandymanTasks("gardening", handymenGardeningNeededStore.get()),
-		...collectStaffOfTypeTasks({
-			staffType: "security",
-			staffTypeId: STAFF_TYPE_ID_SECURITY,
-			orders: 0,
-			needed: guardsNeededStore.get(),
-		}),
-		...collectStaffOfTypeTasks({
-			staffType: "entertainer",
-			staffTypeId: STAFF_TYPE_ID_ENTERTAINER,
-			orders: 0,
-			needed: entertainersNeededStore.get(),
-		}),
-		...collectStaffOfTypeTasks({
-			staffType: "mechanic",
-			staffTypeId: STAFF_TYPE_ID_MECHANIC,
-			orders: MECHANIC_ORDERS_DEFAULT,
-			needed: mechanicsNeededStore.get(),
-		}),
-	];
+	// created/removed while it is being worked through. Disabled staff types
+	// are not managed at all: leave their existing staff untouched rather than
+	// treating Needed = 0 as a request to fire everyone.
+	const tasks: StaffAdjustTask[] = [];
+	if (handymenEnabledStore.get()) {
+		// Reuse existing handymen for a changed cleanup/gardening split before
+		// deciding that one purpose must be fired and the other newly hired.
+		reassignHandymenOrders();
+		tasks.push(
+			...collectHandymanTasks("cleanup", handymenCleanupNeededStore.get()),
+			...collectHandymanTasks("gardening", handymenGardeningNeededStore.get()),
+		);
+	}
+	if (guardsEnabledStore.get()) {
+		tasks.push(
+			...collectStaffOfTypeTasks({
+				staffType: "security",
+				staffTypeId: STAFF_TYPE_ID_SECURITY,
+				orders: 0,
+				needed: guardsNeededStore.get(),
+			}),
+		);
+	}
+	if (entertainersEnabledStore.get()) {
+		tasks.push(
+			...collectStaffOfTypeTasks({
+				staffType: "entertainer",
+				staffTypeId: STAFF_TYPE_ID_ENTERTAINER,
+				orders: 0,
+				needed: entertainersNeededStore.get(),
+			}),
+		);
+	}
+	if (mechanicsEnabledStore.get()) {
+		tasks.push(
+			...collectStaffOfTypeTasks({
+				staffType: "mechanic",
+				staffTypeId: STAFF_TYPE_ID_MECHANIC,
+				orders: MECHANIC_ORDERS_DEFAULT,
+				needed: mechanicsNeededStore.get(),
+			}),
+		);
+	}
 
 	if (0 === tasks.length) {
 		refreshHiredAndAssignedStaffCounts();
@@ -1656,16 +1673,13 @@ export const canTeleportMechanic = function canTeleportMechanic(member: Staff): 
 };
 
 // Assigns mechanics to ride exits: each patrol area consists of just the
-// ride exit tile and the path tile directly in front of it. Rather than
-// trusting the exit's stored facing direction (which turned out to
-// sometimes point to a side of the exit building with no path connected -
-// e.g. when the exit is offset from the queue/track - and produced patrol
-// areas that weren't reachable from the exit at all), every cardinal
-// neighbour of the exit tile is checked and the one that actually has a
-// footpath element on it is used. Only runs when exactly enough mechanics
-// are hired to cover every ride exit (difference === 0); otherwise does
-// nothing, since there's no sensible way to split a single-tile-pair area
-// further.
+// ride exit tile and the path tile directly in front of it. An exit element's
+// stored direction points from the adjacent path to the exit, so only the
+// facing side is probed (height/slope-aware, via rideExitToPathTile), never a
+// path on an unrelated side such as an entry/queue path. Only runs when exactly
+// enough mechanics are hired to cover every ride exit (difference === 0);
+// otherwise does nothing, since there's no sensible way to split a
+// single-tile-pair area further.
 const assignMechanics = function assignMechanics(onComplete: () => void): void {
 	const mechanics = getStaffByType("mechanic");
 	const mechanicsNeeded = mechanicsNeededStore.get();
@@ -1832,9 +1846,9 @@ interface StaffedRideExit {
 	frontZ: number;
 }
 
-// Collects every valid ride exit that has a footpath in front of it (see the
-// front-finding logic in assignMechanics for why the facing direction alone isn't
-// reliable - we fall back to any cardinal neighbour with a footpath).
+// Collects every valid ride exit that has a reachable footpath on its facing
+// side, using the same canonical rideExitToPathTile lookup as Needed counts and
+// both assignment modes.
 const getStaffedRideExitFronts = function getStaffedRideExitFronts(): StaffedRideExit[] {
 	const result: StaffedRideExit[] = [];
 	const rides = gameMap().rides;

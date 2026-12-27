@@ -57,9 +57,9 @@ export const waterTilesPerDuckStore = flexStore<number>(DEFAULT_WATER_TILES_PER_
 export const maximumDuckCountStore = flexStore<number>(DEFAULT_MAXIMUM_DUCK_COUNT);
 
 // Whether each staff type is enabled. When a staff type is disabled, it is
-// treated as needing 0 staff (so "Adjust staff count" fires everyone of that
-// type) and "Assign" skips it entirely. Its spinners/toggles/labels are also
-// disabled in the UI.
+// treated as needing 0 staff, "Adjust staff count" and automatic reconciliation
+// leave its existing staff untouched, and "Assign" skips it entirely. Its
+// spinners/toggles/labels are also disabled in the UI.
 export const handymenEnabledStore = flexStore<boolean>(DEFAULT_HANDYMEN_ENABLED);
 export const guardsEnabledStore = flexStore<boolean>(DEFAULT_GUARDS_ENABLED);
 export const entertainersEnabledStore = flexStore<boolean>(DEFAULT_ENTERTAINERS_ENABLED);

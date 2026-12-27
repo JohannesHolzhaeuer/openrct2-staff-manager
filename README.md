@@ -103,9 +103,10 @@ Entertainers have their own controls instead of the generic density spinner:
 
 ### 👥 Hire / Fire
 
-- **Adjust and assign** button hires or fires the right number of **every** type
-  at once to match the calculated _Needed_ counts — hiring when understaffed,
-  firing staff when overstaffed — and then rebuilds the patrol areas.
+- **Adjust and assign** button hires or fires the right number of **every enabled**
+  type at once to match the calculated _Needed_ counts — hiring when understaffed,
+  firing staff when overstaffed — and then rebuilds the patrol areas. Disabled
+  staff types are left untouched.
 - **Oldest staff first.** Surplus staff are fired oldest‑first for a stable,
   consistent result.
 
@@ -217,10 +218,11 @@ also enforces the project coverage thresholds.
 ## Usage
 
 1. **Open the window** from the toolbox menu.
-2. For each staff type, tick the **Enabled** checkbox to include it.
+2. For each staff type, tick the **Enabled** checkbox to include it. Unticked staff
+   types keep their existing staff, but are not hired, fired or reassigned.
 3. Wait for the scan, then click **Adjust and assign**. Review the hire/fire/reassignment
-   summary and confirm any pass that would fire staff, including staff in disabled
-   management groups. Progress and action errors are shown below the button.
+   summary and confirm any pass that would fire enabled staff. Progress and action errors
+   are shown below the button.
 4. Tune the per-type spinners (handyman cleanup/gardening density, guard and
    entertainer tiles/staff, entertainer staff/area, entertainer Queue checkbox).
    Settings persist with the park; with auto enabled, changes reconcile automatically.
@@ -319,21 +321,21 @@ off is always possible and cancels queued work.
 ## Configuration
 
 Defaults live in `src/config.ts`; runtime values are shown in the UI and persisted
-with the park's shared storage. A disabled group's Needed count is zero, so the
-next confirmed adjustment fires that group's managed staff or removes its managed
-ducks; disabling is not a "leave them alone" switch.
+with the park's shared storage. A disabled staff group's Needed count is zero and its
+existing staff are left untouched; a disabled Ducks group removes all ducks on the
+next confirmed adjustment or automatic reconciliation.
 
-| Store (default)                         | Purpose                                  |
-| --------------------------------------- | ---------------------------------------- |
-| `handymenTilesPerStaffStore` (8)        | Path/queue tiles per cleanup handyman    |
-| `handymenMowerTilesPerStaffStore` (256) | Garden tiles per gardening handyman      |
-| `guardsTilesPerStaffStore` (16)         | Plain path tiles per guard               |
-| `entertainersTilesPerStaffStore` (16)   | Tiles per entertainer                    |
-| `entertainersPerAreaStore` (2)          | Entertainers assigned per area           |
-| `entertainersIncludeQueueStore` (true)  | Whether entertainers patrol queues       |
-| `waterTilesPerDuckStore` (10)           | Owned water tiles per duck, per lake     |
-| `maximumDuckCountStore` (200)           | Maximum total ducks across all lakes     |
-| `*EnabledStore` (true)                  | Whether each staff/duck group is managed |
+| Store (default)                         | Purpose                                                                                                  |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `handymenTilesPerStaffStore` (8)        | Path/queue tiles per cleanup handyman                                                                    |
+| `handymenMowerTilesPerStaffStore` (256) | Garden tiles per gardening handyman                                                                      |
+| `guardsTilesPerStaffStore` (16)         | Plain path tiles per guard                                                                               |
+| `entertainersTilesPerStaffStore` (16)   | Tiles per entertainer                                                                                    |
+| `entertainersPerAreaStore` (2)          | Entertainers assigned per area                                                                           |
+| `entertainersIncludeQueueStore` (true)  | Whether entertainers patrol queues                                                                       |
+| `waterTilesPerDuckStore` (10)           | Owned water tiles per duck, per lake                                                                     |
+| `maximumDuckCountStore` (200)           | Maximum total ducks across all lakes                                                                     |
+| `*EnabledStore` (true)                  | Whether each staff/duck group is managed (disabled staff are left untouched; disabled ducks are removed) |
 
 ---
 
