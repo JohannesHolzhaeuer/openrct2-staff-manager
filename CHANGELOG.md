@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/compare/v0.19.0...v0.19.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* respect disabled staff groups and correct exit/garden path matching ([#134](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/issues/134)) ([c29635c](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/commit/c29635c55f5e7a140f7b29dd37ba75e5fca4589b))
+
 ## [0.19.0](https://github.com/JohannesHolzhaeuer/openrct2-staff-manager/compare/v0.18.0...v0.19.0) (2026-12-12)
 
 
